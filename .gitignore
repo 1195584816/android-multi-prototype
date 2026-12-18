@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+build/
+dist/
+# 测试截图
+tests/*.png
+# 内置浏览器的签名文件：不放进仓库，单独保存（丢了以后新版内置浏览器要先卸载旧的才能装）
+browser/signing.keystore
+*.keystore
+*.jks
+# 安装包和压缩包（超过 GitHub 单文件 100MB 限制，用 packaging/build_installer.sh 重新生成）
+*.exe
+*.zip

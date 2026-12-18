@@ -1,0 +1,21 @@
+#include <winver.h>
+1 ICON "icon.ico"
+1 VERSIONINFO
+FILEVERSION 0,8,0,0
+PRODUCTVERSION 0,8,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404B0"
+    BEGIN
+      VALUE "FileDescription", "AndroidMulti"
+      VALUE "ProductName", "AndroidMulti"
+      VALUE "FileVersion", "0.8.0"
+      VALUE "ProductVersion", "0.8.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 1200
+  END
+END

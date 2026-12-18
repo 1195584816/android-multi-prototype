@@ -1,0 +1,22 @@
+# 复制到 C:\Users\你的用户名\.wslconfig （文件名以点开头，没有扩展名）
+# 改完后在 PowerShell 运行 wsl --shutdown，再打开 Ubuntu 才会生效。
+[wsl2]
+# 第 1 步编译出的内核（路径里的反斜杠要写两个）
+kernel=C:\\wsl-kernel\\bzImage-redroid
+
+# 给 WSL 的内存上限。3 个实例各 2 GB，再加 WSL 和 Docker 本身约 1 GB。
+# 你的电脑 16 GB，留 7 GB 给 Windows 和其他软件。实例数变了再按比例改。
+memory=9GB
+
+# 给 WSL 的 CPU 核数，默认是全部核。电脑很卡时可以改小，比如 6。
+# processors=6
+
+swap=4GB
+
+# 默认 NAT 模式下，Windows 用 127.0.0.1:端口 就能连到 WSL 里的实例。
+# 如果 adb connect 连不上，可以试试打开下面这行（镜像网络模式，需要 Windows 11 22H2 以上）。
+# networkingMode=mirrored
+
+# WSL 默认在没有打开的 Ubuntu 窗口约 1 分钟后关机，Docker 里的安卓实例也会跟着停。
+# 设成 24 小时（毫秒），关掉 Ubuntu 窗口后实例照样运行。
+vmIdleTimeout=86400000

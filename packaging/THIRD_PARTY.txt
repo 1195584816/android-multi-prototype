@@ -1,0 +1,21 @@
+AndroidMulti bundles the following third-party software. Each keeps its own license.
+The full license texts are inside the installed folders (runtime\LICENSE.txt and the
+*.dist-info folders under runtime\Lib\site-packages).
+
+- Python 3.12 (Windows build) ............ Python Software Foundation License
+- PySide6 / Shiboken6 / Qt 6 ............. LGPL v3 (Qt libraries are loaded as separate DLLs and can be replaced)
+- PyAV (bundles FFmpeg libraries) ........ BSD-3-Clause; FFmpeg under LGPL v2.1+
+- Pillow ................................. MIT-CMU (HPND)
+- lxml (bundles libxml2 / libxslt) ....... BSD-3-Clause; MIT
+- uiautomator2 ........................... MIT
+- adbutils (bundles Android adb.exe) ..... MIT; adb from Android platform-tools under Apache 2.0
+- requests, urllib3, idna, charset-normalizer, certifi, click, packaging, decorator,
+  deprecation, retry2 ..................... Apache 2.0 / MIT / BSD / MPL 2.0 (see dist-info)
+- scrcpy (only if bundled or downloaded) . Apache 2.0
+
+WSL2 kernel (kernel\bzImage-redroid)
+- Built from Microsoft's WSL2-Linux-Kernel, tag linux-msft-wsl-6.18.58.1, without source changes.
+  Only the build configuration differs (binder, binderfs and a few options redroid needs).
+  The configuration used is kernel\config-redroid, and the build script is app\wsl\build_wsl_kernel.sh.
+  The Linux kernel is licensed under GPL v2. The matching source is the tag above;
+  on request the builder of this installer provides the same source and configuration.

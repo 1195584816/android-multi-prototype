@@ -1,0 +1,4 @@
+pillow>=10
+av>=12
+# 第 6 版起一控多窗口也用 PySide6
+PySide6>=6.6
