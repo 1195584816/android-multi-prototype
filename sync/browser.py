@@ -1,7 +1,8 @@
 """第 7 版：多台实例里的浏览器。
 
 - 内置浏览器 browser/am-browser.apk（我们自己写的，基于系统 WebView，也就是 Chromium 内核），可以随安装包分发。
-- 用户自备的浏览器安装包（例如 Google Chrome，它在 Android 10 以上要先装 Trichrome Library），
+- 用户自备的浏览器安装包（例如 Google Chrome。有的 Chrome 安装包要先装同版本的 Trichrome Library，
+  一般是 BUNDLE 或拆分版本；单个 APK 版本通常不需要，程序会读安装包自己判断），
   支持单个 .apk、分包文件夹、.apks / .xapk 压缩包，按“库在前、主程序在后”的顺序装到每台实例。
 - 在多台里同时打开同一网址（am start VIEW），查看每台装了哪些浏览器。
 
@@ -227,8 +228,8 @@ def describe_plan(plan):
         abis = "、".join(i["abis"]) if i["abis"] else "不含程序库"
         lines.append(f"{kind}：{g['package']} {i['version']}（{abis}{extra}）")
         if g.get("missing_library"):
-            lines.append(f"  注意：它需要共享库 {g['missing_library']}，这次没有选。"
-                         "Chrome 在 Android 10 以上要先装同版本的 Trichrome Library")
+            lines.append(f"  注意：这个安装包需要共享库 {g['missing_library']}，这次没有选。"
+                         "请把同版本的 Trichrome Library 一起选上，或换成单个 APK 的版本")
     return lines
 
 
@@ -362,6 +363,58 @@ def open_url_cmd(url, package=None):
     return " ".join(parts)
 
 
+# ---------------------------------------------------------------- 第 9 版：确认浏览器真的在前台
+def state_cmd(pkg):
+    """一条 shell 命令：浏览器进程号、当前最前面的界面、当前有焦点的窗口（崩溃或无响应时是系统的出错窗口）。"""
+    return (f"pidof {shlex.quote(pkg)}; echo ---; "
+            "dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity|ResumedActivity:'; "
+            "echo ---; dumpsys window | grep -m1 mCurrentFocus")
+
+
+def parse_state(out, pkg):
+    parts = (out or "").split("---")
+    pids = parts[0].split() if parts else []
+    top_line = parts[1] if len(parts) > 1 else ""
+    focus = parts[2].strip() if len(parts) > 2 else ""
+    m = re.search(r"\{\S+ u\d+ ([\w.]+)/", top_line) or re.search(r"\b([a-z][\w]*(?:\.[\w]+)+)/", top_line)
+    top = m.group(1) if m else ""
+    crash = ""
+    if re.search(r"Application (Error|Not Responding)|isn.t responding|keeps stopping", focus):
+        crash = "无响应" if re.search(r"Not Responding|isn.t responding", focus) else "崩溃"
+    return {"alive": any(p.isdigit() for p in pids), "top": top, "focus": focus, "crash": crash}
+
+
+def explain_state(st, pkg):
+    """浏览器不在正常状态时返回中文原因，正常时返回 None。"""
+    name = display_name(pkg)
+    if st["crash"]:
+        return f"{name}{st['crash']}了（系统弹出了出错窗口）。这个版本可能和实例不兼容，见 README“浏览器”里的兼容性说明"
+    if not st["alive"]:
+        return (f"{name} 打开后进程退出了，多半是崩溃。这个版本可能和实例不兼容"
+                "（例如 Chrome 159 在 redroid 12 上会崩溃，137 可用），见 README“浏览器”")
+    if st["top"] and st["top"] != pkg:
+        return f"前台不是 {name}，而是 {display_name(st['top'])}，网页可能没有打开"
+    return None
+
+
+def verify_open(shell, pkg, seconds=6.0, interval=0.7, sleep=None):
+    """打开以后盯一会儿：浏览器要一直活着并且在最前面。shell(cmd) -> 输出文字。
+    返回 None 表示正常，否则返回中文原因。seconds 要够长，Chrome 159 是打开约 5 秒后才崩溃的。"""
+    import time as _t
+    sleep = sleep or _t.sleep
+    end = _t.monotonic() + seconds
+    seen_alive = False
+    while True:
+        st = parse_state(shell(state_cmd(pkg)), pkg)
+        why = explain_state(st, pkg)
+        if st["crash"] or (seen_alive and not st["alive"]):
+            return why                     # 崩溃、或者活过又没了：马上报
+        seen_alive = seen_alive or st["alive"]
+        if _t.monotonic() >= end:
+            return why                     # 到时间了：还没起来或前台不是它就报
+        sleep(interval)
+
+
 def open_url(adb, serial, url, package=None):
     """在一台里打开网址。成功返回 None，失败返回中文原因。"""
     out = _sh(adb, serial, open_url_cmd(url, package), timeout=20)
@@ -389,7 +442,7 @@ def install_group(adb, serial, group, log=print):
     if "INSTALL_FAILED_NO_MATCHING_ABIS" in text:
         reason = "CPU 架构不匹配（安装包是 ARM 版本？）。请换 x86_64 版本"
     elif "INSTALL_FAILED_MISSING_SHARED_LIBRARY" in text or "static shared library" in text.lower():
-        reason = "缺少共享库。Chrome 要先装同版本的 Trichrome Library，把两个文件一起选上"
+        reason = "缺少共享库。这个 Chrome 安装包要先装同版本的 Trichrome Library，把两个文件一起选上，或换成单个 APK 的版本"
     elif "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in text:
         reason = "实例里已经有签名不同的同名应用，先卸载旧的再装"
     elif "INSTALL_FAILED_VERSION_DOWNGRADE" in text:
@@ -440,8 +493,12 @@ def survey(adb, serials):
     return _parallel(serials, lambda s: {"browsers": installed_browsers(adb, s), "webview": webview_info(adb, s)})
 
 
-def open_on_all(adb, serials, url, wanted="auto", log=print):
+DEFAULT_VERIFY = 6.0   # 第 9 版：打开后盯几秒（Chrome 159 打开约 5 秒后才崩溃）
+
+
+def open_on_all(adb, serials, url, wanted="auto", log=print, verify=None):
     """先查好每台用哪个浏览器，再让所有台在同一时刻发出打开命令。
+    第 9 版：打开后再盯 verify 秒，浏览器崩溃、进程退出或不在前台都算没打开（0 表示不检查）。
     返回 {serial: (包名或 None, 失败原因或 None)}。"""
     import threading
     url = normalize_url(url)
@@ -465,7 +522,11 @@ def open_on_all(adb, serials, url, wanted="auto", log=print):
 
     def go(s):
         gate.wait(timeout=30)          # 几台同时发出，开始加载的时间相差很小
-        return open_url(adb, s, url, plan[s][0])
+        err = open_url(adb, s, url, plan[s][0])
+        secs = DEFAULT_VERIFY if verify is None else verify
+        if err is None and secs:
+            err = verify_open(lambda c: _sh(adb, s, c, timeout=15), plan[s][0], secs)
+        return err
     out = _parallel(ready, go) if ready else {}
     result = {}
     for s in serials:
@@ -474,7 +535,7 @@ def open_on_all(adb, serials, url, wanted="auto", log=print):
             e = out[s]
             err = str(e) if isinstance(e, Exception) else e
         result[s] = (pkg, err)
-        log(f"[{s}] " + (f"用 {display_name(pkg)} 打开 {url}" if not err else f"没打开：{err}"))
+        log(f"[{s}] " + (f"用 {display_name(pkg)} 打开 {url}，已确认在前台" if not err else f"没打开：{err}"))
     return result
 
 

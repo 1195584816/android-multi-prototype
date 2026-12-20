@@ -19,6 +19,7 @@ for sub in ("sync", "automation", "manager", "tools"):
 sys.path.insert(0, HERE)
 
 import browser as BR  # noqa: E402
+BR.DEFAULT_VERIFY = 1.0   # 第 9 版：测试里打开后只盯 1 秒
 from test_v7 import FakeAdbCase, SER  # noqa: E402
 
 SHELL = "org.chromium.webview_shell"
@@ -202,7 +203,7 @@ class TestDiag(FakeAdbCase):
             self.assertIn("<user-home>", err)
             self.assertIn("<user>", err)
             self.assertIn("127.0.0.1:5556", z.read("devices.txt").decode("utf-8"))
-            self.assertIn("0.8.0", z.read("summary.txt").decode("utf-8"))
+            from version import VERSION; self.assertIn(VERSION, z.read("summary.txt").decode("utf-8"))
 
     def test_wsl_failure_noted(self):
         import diag
@@ -216,7 +217,7 @@ class TestAmctlVersion(unittest.TestCase):
     def test_version(self):
         import amctl
         from version import VERSION
-        self.assertEqual(VERSION, "0.8.0")
+        self.assertRegex(VERSION, r"^0\.\d+\.\d+$")
         self.assertEqual(amctl.main(["version"]), 0)
 
 

@@ -21,7 +21,7 @@ RequestExecutionLevel admin
   !define OUTFILE "AndroidMulti-Setup.exe"
 !endif
 !ifndef VERSION
-  !define VERSION "0.8.0"
+  !define VERSION "0.9.0"
 !endif
 
 !define APPNAME "AndroidMulti"
@@ -46,6 +46,7 @@ BrandingText "${APPNAME} ${VERSION}"
 !define MUI_WELCOMEPAGE_TITLE "安装 ${APPNAME_CN}"
 !define MUI_WELCOMEPAGE_TEXT "这个程序会安装多开管理界面、自带的 Python 和依赖、预先编好的 WSL 内核。$\r$\n$\r$\n安装前请确认：$\r$\n1. 电脑 BIOS 里的虚拟化（Intel VT-x 或 AMD SVM）已经打开，这一步只能你自己在 BIOS 里打开。$\r$\n2. 需要管理员权限。$\r$\n3. 如果电脑还没装 WSL，安装程序会自动装，装完要重启一次。$\r$\n$\r$\n重启后程序会自己打开“环境”页，接着完成剩下的设置（Ubuntu、换内核、Docker、镜像、scrcpy、启动实例）。"
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckOldInstall
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
@@ -73,6 +74,17 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+FunctionEnd
+
+; 第 9 版（报告 6.4）：以前装在 Program Files 里、这次装到别的目录时，提醒旧目录还在。
+; 不自动删除，也不建议运行旧目录里的卸载程序（它会删掉新版本的卸载登记和开始菜单）。
+Function CheckOldInstall
+  StrCpy $0 "$PROGRAMFILES64\${APPNAME}"
+  StrCmp $0 $INSTDIR old_done
+  IfFileExists "$0\AndroidMulti.exe" 0 old_done
+  MessageBox MB_YESNO|MB_ICONINFORMATION "发现旧版本还在：$0$\r$\n这次会装到：$INSTDIR$\r$\n$\r$\n装完以后桌面和开始菜单的图标都会指向新目录，旧目录里的程序不会再更新，容易打开错。建议装完后手动删除旧目录（不要运行旧目录里的 uninstall.exe，它会把新版本的开始菜单和卸载登记一起删掉）。$\r$\n$\r$\n要不要现在打开旧目录看看？" IDNO old_done
+  ExecShell "open" "$0"
+old_done:
 FunctionEnd
 
 ; Start the app without admin rights: explorer.exe opens it as the normal user.

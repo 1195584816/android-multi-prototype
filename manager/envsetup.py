@@ -510,7 +510,10 @@ class EnvSetup:
         script = windows_to_wsl_path(os.path.join(PROJECT, "wsl", "start_instances.sh")) if self.is_windows \
             else os.path.join(PROJECT, "wsl", "start_instances.sh")
         self.log(f"正在启动 {self.count} 台实例……")
-        code, out = self.wsl("bash", script, str(self.count), timeout=1800)
+        from devices import instance_env
+        env_args = [f"{k}={v}" for k, v in instance_env(self.cfg).items()]
+        code, out = self.wsl(*((["env"] + env_args) if env_args else []), "bash", script, str(self.count),
+                             timeout=1800)
         if code != 0:
             return s.set(FAIL, f"启动实例失败：{out.strip()[-240:]}")
         return s.set(OK, f"已启动 {self.count} 台，开机约需 1 分钟，之后在左边列表点“连接 adb”")

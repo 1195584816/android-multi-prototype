@@ -209,7 +209,7 @@ wait_until(lambda: win.busy == 0 and os.path.exists(diag_out), 60)
 import zipfile  # noqa: E402
 ok = os.path.exists(diag_out) and {"summary.txt", "devices.txt"} <= set(zipfile.ZipFile(diag_out).namelist())
 check("环境页导出诊断包", ok, win.env_log.toPlainText()[-120:])
-check("窗口标题带版本号", "0.8.0" in win.windowTitle(), win.windowTitle())
+check("窗口标题带版本号", __import__("version").VERSION in win.windowTitle(), win.windowTitle())
 
 # 8) 没有 Docker 时退回 adb 设备
 ex2 = FakeExec(fail={"docker"})

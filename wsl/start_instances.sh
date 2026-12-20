@@ -10,7 +10,11 @@
 #   NDK (0)：设为 1 时给实例加上 ARM 转译的启动参数（第 5 版）。只有 ARM 版本的应用（比如 QQ音乐）
 #          要用。必须同时把 IMAGE 换成自己做好的带 libndk_translation 的镜像，见 README“装 ARM 应用”。
 #          NDK=1 时数据卷默认换成 redroid-ndk-data-*，免得和普通镜像的数据混在一起。
-#   DATA_PREFIX (redroid-data，NDK=1 时 redroid-ndk-data)：数据卷名字的前缀
+#   ARM_BRIDGE (none)：第 9 版。ARM 转译方式：none（官方镜像，不能运行只有 ARM 版本的应用）、
+#          ndk（等于 NDK=1）、houdini（带 Houdini 的镜像，能运行只带 32 位 ARM 库的应用，比如 QQ音乐）。
+#          houdini 时必须把 IMAGE 设成你自己找来、确认过来源和许可的带 Houdini 的镜像；本程序不提供也不下载
+#          这类镜像。启动参数是第 8 版测试报告 4.8 里实测有效的那一组。数据卷默认换成 redroid-houdini-data-*。
+#   DATA_PREFIX (redroid-data，NDK=1 时 redroid-ndk-data，houdini 时 redroid-houdini-data)：数据卷名字的前缀
 #   RESAMPLE (0)：第 6 版。0 = 关闭安卓的触摸重采样（ro.input.resampling=0），各台按同一串事件
 #          算出的手指位置不再受各自帧节拍影响，一控多更一致；设为 1 保持安卓默认（开着）。
 # 注意：这些参数只对新建的实例生效。已有实例要先 bash stop_instances.sh --rm 再运行本脚本
@@ -33,7 +37,27 @@ FPS="${FPS:-20}"
 BASE_PORT="${BASE_PORT:-5556}"
 NDK="${NDK:-0}"
 RESAMPLE="${RESAMPLE:-0}"
-if [[ "$NDK" == "1" ]]; then
+ARM_BRIDGE="${ARM_BRIDGE:-none}"
+[[ "$NDK" == "1" ]] && ARM_BRIDGE=ndk
+[[ "$ARM_BRIDGE" == "ndk" ]] && NDK=1
+case "$ARM_BRIDGE" in none|ndk|houdini) ;; *) echo "ARM_BRIDGE 只能是 none、ndk 或 houdini"; exit 2;; esac
+if [[ "$ARM_BRIDGE" == "houdini" ]]; then
+  if [[ "$IMAGE" == "redroid/redroid:12.0.0-latest" ]]; then
+    echo "ARM_BRIDGE=houdini 要配合带 Houdini 的镜像使用：请用 IMAGE=镜像名 指定你自己准备的镜像"
+    echo "（官方镜像里没有 Houdini；这类镜像是社区做的，来源和许可要你自己确认，本程序不提供）。"
+    exit 2
+  fi
+  DATA_PREFIX="${DATA_PREFIX:-redroid-houdini-data}"
+  # 第 8 版测试报告 4.8 实测有效的参数
+  EXTRA_PROPS=(persist.sys.nativebridge=1
+    ro.dalvik.vm.native.bridge=libhoudini.so
+    ro.enable.native.bridge.exec=1
+    ro.enable.native.bridge.exec64=1
+    ro.product.cpu.abilist=x86,armeabi-v7a,armeabi,x86_64,arm64-v8a
+    ro.product.cpu.abilist32=x86,armeabi-v7a,armeabi
+    ro.product.cpu.abilist64=x86_64,arm64-v8a
+    androidboot.redroid_virtual_wifi=1)
+elif [[ "$NDK" == "1" ]]; then
   DATA_PREFIX="${DATA_PREFIX:-redroid-ndk-data}"
   if [[ "$IMAGE" == *64only* ]]; then
     # 安卓 12 只有 64 位的镜像（redroid-script 的说明里给的参数）
@@ -69,7 +93,10 @@ fi
 bash "$(dirname "$0")/check_kernel.sh"
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-  if [[ "$NDK" == "1" ]]; then
+  if [[ "$ARM_BRIDGE" == "houdini" ]]; then
+    echo "==> 下载你指定的镜像 $IMAGE"
+    docker pull "$IMAGE" || { echo "下载失败。镜像要你自己准备好（docker pull 或 docker load），再运行本脚本。"; exit 1; }
+  elif [[ "$NDK" == "1" ]]; then
     echo "本机没有镜像 $IMAGE。带 ARM 转译的镜像要先在本机做好（见 README“装 ARM 应用”），不能直接下载。"
     exit 1
   fi
@@ -86,6 +113,11 @@ for i in $(seq 1 "$N"); do
   name="redroid-$i"
   port=$((BASE_PORT + i - 1))
   if docker ps -a --format '{{.Names}}' | grep -qx "$name"; then
+    used=$(docker inspect --format '{{.Config.Image}}' "$name" 2>/dev/null)
+    if [[ -n "$used" && "$used" != "$IMAGE" ]]; then
+      echo "==> 注意：$name 用的是镜像 $used，不是这次要求的 $IMAGE。"
+      echo "    要换镜像先运行 bash stop_instances.sh --rm（安卓里的数据在数据卷里，不会丢），再运行本脚本。"
+    fi
     echo "==> $name 已存在，直接启动（新参数不会生效，要生效先 bash stop_instances.sh --rm）"
     docker start "$name" >/dev/null
     continue
@@ -112,7 +144,11 @@ for i in $(seq 1 "$N"); do
   name="redroid-$i"
   for t in $(seq 1 60); do
     if [[ "$(docker exec "$name" /system/bin/getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
-      echo "  $name 已开机"; break
+      echo "  $name 已开机"
+      if [[ "$ARM_BRIDGE" == "houdini" ]] && ! docker exec "$name" /system/bin/ls /system/lib/libhoudini.so >/dev/null 2>&1; then
+        echo "  注意：$name 里找不到 /system/lib/libhoudini.so，这个镜像可能不带 Houdini，32 位 ARM 应用仍然打不开"
+      fi
+      break
     fi
     sleep 3
     [[ $t == 60 ]] && echo "  $name 3 分钟内没开机，请看日志： docker logs $name"

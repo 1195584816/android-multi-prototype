@@ -218,6 +218,21 @@ def browser_shell(serial, line):
             print("priority=0 preferredOrder=0 match=0x208000 specificIndex=-1 isDefault=false")
             print(f"  {p}/.Main")
         return True
+    if line.startswith("pidof ") and "dumpsys activity activities" in line:
+        # 第 9 版：浏览器进程和前台。FAKE_CRASH_PKGS 里的包打开后进程退出、前台回到之前的应用
+        pkg = line.split()[1].rstrip(";").strip("'")
+        fg = (_state(serial, "fg")[0] or [""])[-1]
+        crashed = pkg in os.environ.get("FAKE_CRASH_PKGS", "").split(",")
+        started = pkg in _state(serial, "started")[0]
+        if started and not crashed:
+            print("1234")
+        print("---")
+        if fg:
+            print(f"  topResumedActivity=ActivityRecord{{1a2b3c u0 {fg}/.Main t7}}")
+        print("---")
+        dialog = os.environ.get("FAKE_DIALOG", "")
+        print(f"  mCurrentFocus=Window{{9f u0 {dialog or (fg + '/' + fg + '.Main')}}}")
+        return True
     if line == "dumpsys webviewupdate":
         print("Current WebView package (name, version): (com.android.webview, 101.0.4951.61)")
         return True
@@ -237,6 +252,12 @@ def browser_shell(serial, line):
             return True
         with open(os.path.join(D, f"{tag}.am.txt"), "a") as f:
             f.write(f"{time.time():.4f} {pkg} {url}\n")
+        started_pkg = pkg or have[0]
+        with open(os.path.join(D, f"{tag}.started"), "a") as f:
+            f.write(started_pkg + "\n")
+        if started_pkg not in os.environ.get("FAKE_CRASH_PKGS", "").split(","):
+            with open(os.path.join(D, f"{tag}.fg"), "a") as f:
+                f.write(started_pkg + "\n")
         print(f"Starting: Intent {{ act=android.intent.action.VIEW dat={url} }}")
         return True
     return False

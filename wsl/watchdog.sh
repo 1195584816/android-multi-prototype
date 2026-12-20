@@ -6,7 +6,7 @@
 # 第 6 版（报告 6.2）：另外每 GFX_EVERY 次检查（默认 3 次，约 30 秒）在实例里截一次图，
 #   截图报“gralloc-mapper is missing”或异常退出时，说明安卓的图形内存模块坏了（缩略图会花屏），
 #   连续 2 次就同样保存日志（另外摘出图形相关的报错）并重启。
-# 第 8 版：每 METRICS_EVERY 次检查（默认 3 次，约 30 秒）记录一行指标到 $LOG_DIR/metrics-实例名.csv：
+# 第 8 版：定时记录一行指标到 $LOG_DIR/metrics-实例名.csv（第 9 版起按时钟每 METRICS_INTERVAL 秒一行，默认 30 秒）：
 #   宿主机可用内存、实例内存用量、surfaceflinger 打开的文件数和内存、图形内存分配服务的进程号和打开的文件数。
 #   出事保存日志时，把出事前的指标、dumpsys SurfaceFlinger、dumpsys meminfo 一起存下，
 #   并写一份 metrics-summary.txt，帮助判断是内存不够还是图形服务自己的问题（查第 5 版报告的 15 分钟花屏）。
@@ -14,17 +14,22 @@
 # 用法：bash watchdog.sh            （按 Ctrl+C 停止）
 #      INTERVAL=10 NO_RESTART=1 bash watchdog.sh   （只记录不重启）
 #      GFX_EVERY=0 bash watchdog.sh                （不做截图检查）
-#      METRICS_EVERY=0 bash watchdog.sh            （不记录指标）
+#      METRICS_INTERVAL=0 bash watchdog.sh         （不记录指标）
+#      METRICS_INTERVAL=60 bash watchdog.sh        （每 60 秒记一行）
 set -uo pipefail
 
 INTERVAL="${INTERVAL:-10}"
 NO_RESTART="${NO_RESTART:-0}"
 GFX_EVERY="${GFX_EVERY:-3}"
-METRICS_EVERY="${METRICS_EVERY:-3}"
+# 第 9 版（报告 6.3）：第 8 版按“每 3 轮”记，每轮除了等 10 秒还要花检查的时间，实际间隔变成 39 到 40 秒。
+# 现在按时钟排：每台到点就记，主循环也扣掉检查用掉的时间再等。
+# METRICS_EVERY 是旧的按轮数的方式，只在测试里用（设了它就不按时钟）。
+METRICS_INTERVAL="${METRICS_INTERVAL:-30}"
+METRICS_EVERY="${METRICS_EVERY:-0}"
 MAX_ROUNDS="${MAX_ROUNDS:-0}"   # 测试用：检查这么多轮后退出，0 表示一直运行
 LOG_DIR="${LOG_DIR:-$HOME/redroid-crash-logs}"
 mkdir -p "$LOG_DIR"
-declare -A FAILS BOOTED GFX_FAILS
+declare -A FAILS BOOTED GFX_FAILS NEXT_METRICS
 ROUND=0
 
 alive() {  # 返回 0 表示 system_server 在运行
@@ -82,7 +87,7 @@ summarize_metrics() {  # 根据出事前的指标写一份中文判断
       if (hmin == "" || $2 < hmin) hmin = $2 }
     END {
       if (n < 2) { print "出事前的指标不足两条，没法判断趋势（看护刚启动或没开指标记录）。"; exit }
-      printf "出事前 %d 条指标（约每 30 秒一条）：\n", n
+      printf "出事前 %d 条指标：\n", n
       printf "  宿主机可用内存：%s MB -> %s MB（最低 %s MB）\n", h0, h1, hmin
       printf "  实例内存用量：%s MB -> %s MB\n", m0, m1
       printf "  surfaceflinger 打开的文件数：%s -> %s，内存 %s MB -> %s MB\n", f0, f1, r0, r1
@@ -135,6 +140,7 @@ restart_or_note() {
 echo "==> 开始看护，每 ${INTERVAL} 秒检查一次，日志保存在 $LOG_DIR"
 while true; do
   ROUND=$((ROUND + 1))
+  ROUND_START=$(date +%s)
   for name in $(docker ps --format '{{.Names}}' | grep '^redroid-' | sort); do
     # 刚启动、还没开过机的不算（开过机以后 adb 卡死也算失败）
     if [[ "${BOOTED[$name]:-0}" != "1" ]]; then
@@ -143,8 +149,18 @@ while true; do
     fi
     if alive "$name"; then
       FAILS[$name]=0
-      if (( METRICS_EVERY > 0 && ROUND % METRICS_EVERY == 0 )); then
-        record_metrics "$name"
+      if (( METRICS_EVERY > 0 )); then
+        (( ROUND % METRICS_EVERY == 0 )) && record_metrics "$name"
+      elif (( METRICS_INTERVAL > 0 )); then
+        now=$(date +%s)
+        if (( now >= ${NEXT_METRICS[$name]:-0} )); then
+          record_metrics "$name"
+          # 下一次的时间按计划往后排（不从记完的时刻算），长时间运行也不会越拖越慢
+          next=${NEXT_METRICS[$name]:-$now}
+          (( next <= 0 )) && next=$now
+          while (( next <= now )); do next=$(( next + METRICS_INTERVAL )); done
+          NEXT_METRICS[$name]=$next
+        fi
       fi
       if (( GFX_EVERY > 0 && ROUND % GFX_EVERY == 0 )); then
         if gfx_ok "$name"; then
@@ -176,5 +192,8 @@ while true; do
   if (( MAX_ROUNDS > 0 && ROUND >= MAX_ROUNDS )); then
     break
   fi
-  sleep "$INTERVAL"
+  # 扣掉这一轮检查用掉的时间，保持大约每 INTERVAL 秒一轮
+  left=$(( INTERVAL - ($(date +%s) - ROUND_START) ))
+  (( left < 1 && INTERVAL > 0 )) && left=1
+  (( left > 0 )) && sleep "$left"
 done

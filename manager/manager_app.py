@@ -406,10 +406,11 @@ class MainWindow(QMainWindow):
         self.BR = BR
         w = QWidget()
         v = QVBoxLayout(w)
-        tip = QLabel("在勾选的实例里同时打开同一个网址。每台实例默认没有浏览器：可以一键装“内置浏览器”（基于系统 "
-                     "WebView，也就是 Chromium 内核）；想用 Google Chrome 要你自己准备安装包（Chrome 不允许随软件"
-                     "分发，Android 10 以上还要一起选上同版本的 Trichrome Library）。Chrome 第一次打开会让你接受"
-                     "条款，这一步要你自己点，可以在一控多窗口里点一次，几台一起完成。")
+        tip = QLabel("在勾选的实例里同时打开同一个网址。可以一键装“内置浏览器”（基于系统 WebView，也就是 Chromium "
+                     "内核）；想用 Google Chrome 要你自己准备 x86_64 的单个 APK 安装包（Chrome 不允许随软件分发；"
+                     "最新版 159 在实例上会崩溃，137 实测可用）。打开后程序会确认浏览器在前台，崩溃会报出来。"
+                     "Chrome 第一次打开要你自己点“Continue / 接受并继续”，可以在一控多窗口里点一次，几台一起完成；"
+                     "顶部的“No internet connection”提示可以忽略。")
         tip.setWordWrap(True)
         v.addWidget(tip)
         row = QHBoxLayout()

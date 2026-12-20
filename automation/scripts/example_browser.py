@@ -7,6 +7,9 @@
   scrolls   页面打开后几台一起往下翻几次，默认 3
   wait      等页面加载最多几秒，默认 30
 
+第 9 版：等加载和翻页时每秒确认一次浏览器还活着、在最前面。浏览器崩溃、进程退出或被别的界面挡住时，
+这台显示“出错”并保存现场留档，不会再算“完成”。
+
 这些事脚本不会替你做，遇到时这台会停下来显示“需要你操作”：
   - Google Chrome 第一次打开时的“接受并继续”（接受条款是你的决定）和登录、同步的询问
   - 网页上的登录、验证码、Cookie 同意
@@ -76,12 +79,40 @@ def choose(d, ctx, wanted, allow_install):
     raise NeedsUser("这台没有浏览器。把参数 install 设成 1 自动装内置浏览器，或在“浏览器”页装一个")
 
 
+class BrowserGone(RuntimeError):
+    """第 9 版：浏览器崩溃、进程退出或不在前台。"""
+
+
+def check_browser(d, pkg, state):
+    """第 9 版（报告 6.1）：确认浏览器进程还在、而且在最前面。
+    state 记着之前是否见过它活着、前台连续不对的次数。出问题时抛 BrowserGone。"""
+    st = BR.parse_state(shell(d, BR.state_cmd(pkg)), pkg)
+    why = BR.explain_state(st, pkg)
+    if st["alive"]:
+        state["seen_alive"] = True
+    if st["crash"] or (state.get("seen_alive") and not st["alive"]):
+        raise BrowserGone(why)
+    if why:
+        state["bad"] = state.get("bad", 0) + 1
+        if state["bad"] >= 3:          # 连续 3 次（约 3 秒）都不对才算，避开切换界面的一瞬间
+            raise BrowserGone(why)
+    else:
+        state["bad"] = 0
+    return st
+
+
 def wait_loaded(d, ctx, pkg, url, timeout):
-    """等页面加载完。内置浏览器看“页面状态”；其他浏览器看地址栏和进度条。"""
+    """等页面加载完。内置浏览器看“页面状态”；其他浏览器看地址栏和进度条。
+    第 9 版：每秒确认一次浏览器还活着、在前台，否则报错（不再“固定等 8 秒”后算完成）。"""
     host = url.split("://", 1)[-1].split("/")[0]
     end = time.monotonic() + timeout
+    state = {}
+    last_check = 0.0
     while time.monotonic() < end:
         ctx.check()
+        if time.monotonic() - last_check >= 1.0:
+            check_browser(d, pkg, state)
+            last_check = time.monotonic()
         if pkg == BR.BUILTIN_PKG:
             st = d(description="页面状态")
             text = st.get_text() if st.exists else ""
@@ -100,11 +131,14 @@ def wait_loaded(d, ctx, pkg, url, timeout):
                 return True
             if not bar.exists and time.monotonic() > end - timeout + 8:
                 # 第 8 版（报告 6.3）：把原因写进日志，不让人误以为加载用了 8 秒
-                ctx.log(f"{BR.display_name(pkg)} 的界面认不出加载进度，固定等了 8 秒后继续"
-                        "（下面的加载用时不是真实值）")
+                # 第 9 版（报告 6.1）：继续之前先确认浏览器还活着、在前台
+                check_browser(d, pkg, {"seen_alive": True, "bad": 2})
+                ctx.log(f"{BR.display_name(pkg)} 的界面认不出加载进度，确认它在前台后，固定等了 8 秒继续"
+                        "（加载用时没有记录）")
                 return None
         ctx.sleep(0.5)
-    ctx.log(f"等了 {timeout} 秒页面还没加载完，照样继续")
+    check_browser(d, pkg, {"seen_alive": True, "bad": 2})
+    ctx.log(f"等了 {timeout} 秒页面还没加载完，浏览器还在前台，照样继续")
     return False
 
 
@@ -133,4 +167,5 @@ def run(d, ctx):
         ctx.wait_all(f"scroll-{i}", timeout=30)        # 每次翻页前对齐一次
         d.swipe(w // 2, int(h * 0.75), w // 2, int(h * 0.35), 0.3)
         ctx.sleep(1.0)
+    check_browser(d, pkg, {"seen_alive": True, "bad": 2})   # 结束前再确认一次，崩了就不算完成
     # 第 8 版（报告 6.3）：“完成”由运行器统一记一次，脚本里不再重复打印

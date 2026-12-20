@@ -23,8 +23,22 @@ def default_exec(cmd, timeout=600):
 def _decode(b):
     # wsl.exe 自己的报错（比如没装发行版）是 UTF-16，其余是 UTF-8
     if b[:2] == b"\xff\xfe" or (len(b) > 3 and b[1:2] == b"\x00" and b[3:4] == b"\x00"):
-        return b.decode("utf-16-le", "replace").lstrip("\ufeff")
-    return b.decode("utf-8", "replace")
+        text = b.decode("utf-16-le", "replace").lstrip("\ufeff")
+    else:
+        text = b.decode("utf-8", "replace")
+    return strip_wsl_notices(text)
+
+
+_WSL_NOTICE = re.compile(r"^\s*wsl:\s.*(localhost|代理|proxy|镜像|mirrored|NAT)", re.I)
+
+
+def strip_wsl_notices(text):
+    """第 9 版（报告 6.4）：去掉 wsl.exe 每次都会打印的提示（例如“检测到 localhost 代理配置，
+    但未镜像到 WSL”），它和我们的命令无关，混进状态说明会让人以为环境有问题。"""
+    if "wsl:" not in text:
+        return text
+    return "\n".join(line for line in text.replace("\x00", "").splitlines() if not _WSL_NOTICE.match(line)) + \
+        ("\n" if text.endswith("\n") else "")
 
 
 def windows_to_wsl_path(path):
@@ -145,7 +159,10 @@ class InstanceManager:
     # ---- 操作 ----
     def start(self, count, env=None):
         """新建或启动 redroid-1..count。env 可传 CPUS、MEM、MAIN_CPUS 等（见 start_instances.sh）。"""
-        return self._run(["bash", self.script_path("start_instances.sh"), str(int(count))], env=env, timeout=900)
+        from devices import instance_env
+        full = dict(instance_env())     # 第 9 版：设置文件里的镜像和 ARM 转译方式
+        full.update(env or {})
+        return self._run(["bash", self.script_path("start_instances.sh"), str(int(count))], env=full, timeout=900)
 
     def stop(self, names):
         return self._run(["docker", "stop"] + list(names), timeout=120) if names else ""

@@ -14,6 +14,11 @@ r"""第 6 版：命令行入口（安装版里是 amctl.exe）。
                                  所有实例同时用浏览器打开同一个网址
     amctl diag [--out 文件]      第 8 版：导出诊断包（环境检查、设备、看护日志、脚本失败留档），默认存到桌面
     amctl version                显示版本号
+    amctl config [名字 [值]]      第 9 版：查看或修改设置。常用：
+                                   amctl config image 镜像名        启动实例用的安卓镜像
+                                   amctl config arm_bridge houdini  ARM 转译方式（none / ndk / houdini）
+                                   amctl config mirror 镜像站域名   下载镜像慢时用
+                                 值写 - 表示删掉这一项。改镜像后要先删掉旧容器（见 README）
     amctl scrcpy-dir 目录        记住 scrcpy 的目录
 
     browser 的三个子命令都可以加 --serials 127.0.0.1:5556,127.0.0.1:5557 只操作部分实例。
@@ -127,6 +132,48 @@ def _browser(argv):
     return 0 if all(not e for _, e in res.values()) else 1
 
 
+CONFIG_KEYS = {"image": "启动实例用的安卓镜像", "arm_bridge": "ARM 转译方式：none、ndk 或 houdini",
+               "mirror": "下载镜像用的镜像站域名", "wsl_distro": "用哪个 WSL 发行版", "wsl_user": "WSL 里用哪个用户",
+               "scrcpy_dir": "scrcpy 的目录"}
+
+
+def _config(argv):
+    from devices import config_path, load_config, save_config
+    cfg = load_config()
+    if not argv:
+        print(f"设置文件：{config_path()}")
+        for k in CONFIG_KEYS:
+            print(f"  {k:<11} {cfg.get(k, '（没设置）')}    {CONFIG_KEYS[k]}")
+        return 0
+    key = argv[0]
+    if key not in CONFIG_KEYS:
+        print(f"不认识的设置 {key}，可以设：{', '.join(CONFIG_KEYS)}")
+        return 2
+    if len(argv) == 1:
+        print(cfg.get(key, "（没设置）"))
+        return 0
+    value = argv[1]
+    if key == "arm_bridge" and value not in ("none", "ndk", "houdini", "-"):
+        print("arm_bridge 只能是 none、ndk 或 houdini")
+        return 2
+    if value != "-" and not all(c.isalnum() or c in "._-/:@\\ " for c in value):
+        print("值里有不允许的字符")
+        return 2
+    if value == "-":
+        cfg.pop(key, None)
+        import json
+        with open(config_path(), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        print(f"已删掉 {key}")
+    else:
+        save_config(**{key: value})
+        print(f"已设置 {key} = {value}")
+    if key in ("image", "arm_bridge"):
+        print("提示：已有的实例不会自动换镜像。在 Ubuntu 里运行 bash stop_instances.sh --rm 删掉旧容器"
+              "（安卓里的数据在数据卷里，不会丢），再在管理界面点“启动实例”。")
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help", "help"):
@@ -150,6 +197,8 @@ def main(argv=None):
     if cmd == "diag":
         import diag
         return diag.main(rest)
+    if cmd == "config":
+        return _config(rest)
     if cmd in ("version", "--version"):
         from version import VERSION
         print(f"AndroidMulti {VERSION}")

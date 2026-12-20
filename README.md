@@ -4,40 +4,49 @@
 
 源码仓库（不公开）：https://github.com/1195584816/android-multi-prototype 。仓库里不放安装包和压缩包（超过 GitHub 单个文件 100 MB 的限制，用 `packaging/build_installer.sh` 重新生成），也不放内置浏览器的签名文件 `browser/signing.keystore`（压缩包里有，请单独保存好；丢了以后，新版内置浏览器要先卸载旧的才能装上）。
 
-## 第 8 版改了什么
+## 第 9 版改了什么
 
-这一版先和 Gemini 讨论了项目的规划、技术栈、界面和 Windows 上的易用性，纪要在 `docs/第8版-与Gemini讨论纪要.md`，里面写了它的建议、我采纳了哪些、为什么。再结合第 7 版的测试报告做了这一轮优化。以前各版的改动见 `CHANGELOG.md`。
+按第 8 版测试报告第 6 节做的。以前各版的改动见 `CHANGELOG.md`。
 
-**按第 7 版报告修的**
-- **6.1 装好的内置浏览器检测不到（重点）**：redroid 镜像把自带的 WebView 测试工具（`org.chromium.webview_shell`）设成了默认浏览器，第 7 版用的不带包名的查询只返回默认浏览器。现在对每个认识的浏览器和你自己装的每个应用逐个按包名检查，再补一次不带包名的查询。自动选择的顺序是：Chrome 等常用浏览器、不认识的其他浏览器、内置浏览器，最后才是镜像自带的测试工具。指定“内置浏览器”时直接按包名查，`example_browser.py` 不会再每次重装。
-- **6.2 名字和按钮**：镜像自带的测试工具显示为“系统 WebView 测试工具（镜像自带）”。确认框的按钮固定写“是 / 否”。管理界面和一控多窗口还加载了 Qt 自带的中文翻译，文件对话框等标准按钮也显示中文。
-- **6.3 示例脚本的日志**：“完成”只记一次；遇到认不出加载进度的浏览器时，日志里写明“固定等了 8 秒”，不再把 8 秒当成加载用时。
-
-**采纳 Gemini 建议做的**
-- **脚本失败现场留档**：某台出错或停在“需要你操作”时，自动保存那台的截图、界面结构、最近 300 行系统日志和出错信息，放在 `%LOCALAPPDATA%\AndroidMulti\runs\时间-脚本名\设备\`，每次运行一个文件夹。日志里会写保存位置，“脚本”页新增“打开现场留档”按钮。
-- **看护记录崩溃前的指标**（为了查第 5 版报告里跑 15 分钟后图形服务崩溃的原因）：`watchdog.sh` 每 30 秒左右记一行指标到 `~/redroid-crash-logs/metrics-实例名.csv`，内容包括宿主机可用内存、实例内存用量、surfaceflinger 打开的文件数和内存、图形内存分配服务的进程号和文件数。出事保存日志时，把出事前 60 条指标、`dumpsys SurfaceFlinger`、`dumpsys meminfo` 一起存下，并写一份 `metrics-summary.txt`，判断更像“内存不够”还是“图形服务自己泄漏”。
-- **一键导出诊断包**：“环境”页新增“导出诊断包”，命令行是 `amctl diag`。它把环境检查结果、设置、每台设备的信息（安卓版本、CPU 架构、触摸重采样、装了哪些浏览器）、WSL 里最近 3 次看护日志和指标、最近 3 次脚本失败留档打成一个 zip，默认放在桌面。导出前会把 Windows 用户名和用户目录换成 `<user>`。以后测试出问题时，发这一个文件就行。
-- 版本号统一放在 `sync/version.py`，窗口标题和 `amctl version` 都会显示。
-
-**还没做的 Gemini 建议**（原因见纪要）：首次设置向导、托盘、实例布局预设、资源看板、单台暂停的三种状态，留到中期再做；输入限流不需要；msync 降级已经能手动选。
+- **6.1 浏览器崩溃后不再报“完成”（重点）**：`example_browser.py` 等加载和翻页时，每秒确认一次浏览器进程还在、而且在最前面。进程退出、出现“已停止运行 / 无响应”的系统弹窗、或连续 3 秒被别的界面挡住，这台就显示“出错”，原因里写明是崩溃还是被挡住，并保存现场留档，命令行返回非零。认不出加载进度时也要先确认浏览器还在前台，才固定等 8 秒继续。管理界面“浏览器”页、一控多的“多台一起打开网址”和 `amctl browser open` 打开后会等几秒确认浏览器在前台，崩了显示“出错”，不再显示“已打开”。
+- **6.2 Chrome 兼容说明**：见下面“浏览器 > Chrome 哪个版本能用”。159 在实例里一打开就崩，137 可用；单个 APK 不需要 Trichrome，只有分包版（BUNDLE）才需要。装包失败时的提示也改了。
+- **6.3 资源记录间隔**：`watchdog.sh` 改成按时钟每 30 秒记一行（`METRICS_INTERVAL=30` 可调），不再因为检查本身花的时间拉长到 40 秒。看护主循环的间隔也扣掉了检查用掉的时间。
+- **6.4 小问题**
+  - `amctl status` 和“环境”页不再把 WSL 的“检测到 localhost 代理配置……”提示混进状态说明。这条提示不影响使用。
+  - Chrome 顶部的“No internet connection”横幅可以忽略，见“浏览器”。
+  - 安装时如果发现 `C:\Program Files\AndroidMulti` 里还有旧版本、这次又装到了别的目录，会提醒你装完手动删掉旧目录，可以顺手打开它看看。安装程序不会自动删。
+- **ARM 转译镜像可以接入正式三台（报告 4.8）**：新增 `ARM_BRIDGE=houdini`，会加上报告 4.8 里实测有效的启动参数，见“装 ARM 应用”。镜像要你自己准备，程序里不写镜像名。安装版可以用 `amctl config` 记住镜像和转译方式，管理界面“启动实例”和“一键设置”都会带上。
+- 版本号 0.9.0。
 
 ## 浏览器
 
 **为什么不能直接内置 Google Chrome**
 
 我查了三件事：
-1. **能不能在实例里运行**：Chrome 有 x86_64 版本，和我们的实例架构一致。它不依赖谷歌服务也能正常浏览网页，只是登录谷歌账号、同步书签这类功能用不了。Android 10 以上的 Chrome 分成两个安装包：先要装同版本的 **Trichrome Library**（共享库），再装 Chrome 本身，少了前一个会装不上。手机上的 Chrome 是 ARM 版本，直接拿来装在 x86_64 实例上会报架构不对（除非用带 ARM 转译的镜像）。这些我在云端没法实际运行验证。
+1. **能不能在实例里运行**：Chrome 有 x86_64 版本，和我们的实例架构一致。它不依赖谷歌服务也能正常浏览网页，只是登录谷歌账号、同步书签这类功能用不了。手机上的 Chrome 是 ARM 版本，直接拿来装在 x86_64 实例上会报架构不对（除非用带 ARM 转译的镜像）。哪些版本能用见下面“Chrome 哪个版本能用”。
 2. **能不能随安装包分发**：不能。Google 服务条款里关于软件的条款写明不允许复制、修改、分发它的软件（原文是 “You may not copy, modify, distribute, sell, or lease any part of our services or software”）。Chrome 的附加条款也没有给出转发的许可。所以安装包里不带 Chrome，也不在程序里写任何下载地址，安装包从哪里来由你决定。
 3. **替代办法**：
    - **内置浏览器（默认）**：我们自己的程序，基于系统 WebView（Chromium 内核），没有版权问题，装好就能用。它很简单：地址栏、前进后退、刷新，没有标签页、书签和下载。网页用的是系统 WebView 的版本，比最新的 Chrome 旧一些，个别新网站可能显示不全。
-   - **你自备的 Chrome**（x86_64 版本 + 同版本的 Trichrome Library），用“浏览器”页的“装浏览器安装包……”一起选上，程序会先装库再装 Chrome。也支持 .apks、.xapk 这类打包文件和装着分包的文件夹。
+   - **你自备的 Chrome**（x86_64 的单个 APK），用“浏览器”页的“装浏览器安装包……”选上。分包版（BUNDLE）要把同版本的 Trichrome Library 一起选上，程序会先装库再装 Chrome。也支持 .apks、.xapk 这类打包文件和装着分包的文件夹。
    - **开源的 Chromium 系浏览器**：例如 Cromite（GitHub 上的 uazo/cromite 项目，GPL 许可，有 x64 版本），许可允许分发，界面和 Chrome 几乎一样。我没法从云端下载它来打包，你可以自己下载 x64 版本的 apk，用同样的方式安装。
+
+**Chrome 哪个版本能用**（第 8 版报告实测）
+
+| 版本 | 结果 |
+| --- | --- |
+| 137.0.7151.115（x86 / x86_64，单个 APK，安卓 8.0 以上） | 能装、能识别、能打开网页，**推荐用这个** |
+| 159.0.8154.112（x86_64，单个 APK，安卓 10 以上） | 能装，但一打开就崩溃，不能用 |
+
+- 159 崩溃时日志里是 `SharedMemoryRegionGetProtectionFlags failed (ENOENT)` 和 `SIGTRAP`。实例里没有 `/dev/ashmem` 和 `/dev/memfd`，可能和这个有关，但还没确认。新版 Chrome 在 redroid 上都可能这样，装新版本前先用“在所选实例里打开”试一次：第 9 版打开后会确认 Chrome 在前台，崩了直接显示“出错”。崩了就换回 137 这类旧一点的版本。
+- **单个 APK 和分包（BUNDLE）**：下载页上标着 APK 的是单个安装包，直接装就行，不需要 Trichrome（137 和 159 都是这样）。标着 BUNDLE 的是分包版，需要同版本的 Trichrome Library 一起装，或者换成同版本的 APK。以前 README 说“安卓 10 以上的 Chrome 都要先装 Trichrome”，这不对。
+- **“No internet connection”横幅**：Chrome 137 打开网页正常、实例也能上网时，顶部仍可能显示“No internet connection”，还会弹翻译提示。这是 Chrome 自己的联网检测在实例里不准，可以忽略。
+- 第一次打开的欢迎页（“Welcome to Chrome”、Continue、接受条款）要你自己点，程序不点。
 
 **怎么用**
 - **管理界面“浏览器”页**：先在左边勾选实例，点“装内置浏览器”（几秒钟）或“装浏览器安装包……”。然后在“网址”里填网址，选用哪个浏览器（默认“自动”：有 Chrome 用 Chrome，没有就用别的），点“在所选实例里打开”，所有勾选的实例会在同一时刻打开。“检查各台浏览器”会列出每台装了哪些浏览器和系统 WebView 的版本；WebView 一栏显示“读不到”时，内置浏览器显示不了网页。redroid 镜像自带一个“系统 WebView 测试工具”，它也能打开网页，但只是测试用的，装了内置浏览器后“自动”不会再用它。
 - **一控多窗口**：右侧的网址框填好后点“多台一起打开网址”，然后就可以用鼠标同时操作几台里的网页。
-- **脚本**：“脚本”页示例选“浏览器：几台一起打开同一网址，再一起翻页”，或命令行 `amctl run automation\scripts\example_browser.py --param url=example.com`。参数 `browser=chrome` 指定用 Chrome，`install=1`（默认）在没有浏览器的台上自动装内置浏览器。
-- **命令行**：`amctl browser list`、`amctl browser install`（不写文件就装内置浏览器；写文件就装你的安装包，例如 `amctl browser install D:\apk\TrichromeLibrary.apk D:\apk\Chrome.apk`）、`amctl browser open example.com --browser chrome`。
+- **脚本**：“脚本”页示例选“浏览器：几台一起打开同一网址，再一起翻页”，或命令行 `amctl run automation\scripts\example_browser.py --param url=example.com`。参数 `browser=chrome` 指定用 Chrome，`install=1`（默认）在没有浏览器的台上自动装内置浏览器。浏览器中途崩溃或被挡住时，那台显示“出错”并留档。
+- **命令行**：`amctl browser list`、`amctl browser install`（不写文件就装内置浏览器；写文件就装你的安装包，例如单个 APK `amctl browser install D:\apk\Chrome.apk`，分包版 `amctl browser install D:\apk\TrichromeLibrary.apk D:\apk\Chrome.apk`）、`amctl browser open example.com --browser chrome`。
 
 **要你自己做的**
 - Chrome 第一次打开会显示“接受并继续”（接受它的条款）以及要不要登录、同步。这些程序都不替你点，脚本遇到时那台显示“需要你操作”。最省事的做法：打开一控多窗口，在一台上点一次，几台一起完成。
@@ -53,10 +62,10 @@
 1. **打开 BIOS 里的虚拟化**（Intel VT-x 或 AMD SVM）。这一步程序做不了，只能你自己进 BIOS 打开。任务管理器“性能 > CPU”里显示“虚拟化：已启用”就可以。
 2. 用**有管理员权限**的账号安装。电脑还没装 WSL 的话，安装程序会自动装，装完**要重启一次**。
 
-**已经装了旧版**：直接运行新的安装包，装到原来的目录（第 7 版默认是 `C:\Program Files\AndroidMulti`）就行，设置、WSL 和实例里的数据都不受影响。装完打开“环境”页点“重新检查”，如果内核一行显示“待处理”，见上面 6.6。
+**已经装了旧版**：直接运行新的安装包，装到原来的目录就行（第 8 版你装在了 `D:\AndroidMulti`，就继续选它），设置、WSL 和实例里的数据都不受影响。装完打开“环境”页点“重新检查”。如果 `C:\Program Files\AndroidMulti` 和别的目录同时有程序，以桌面图标指向的为准，旧目录可以手动删掉；不要运行旧目录里的 `uninstall.exe`，它会把新版本的开始菜单和卸载登记一起删掉。
 
 **安装步骤**
-1. 双击 `AndroidMulti-Setup-v0.8.0.exe`，Windows 问是否允许更改时选“是”。可能会先出现“Windows 已保护你的电脑”，因为这个安装包没有数字签名，点“更多信息 > 仍要运行”。
+1. 双击 `AndroidMulti-Setup-v0.9.0.exe`，Windows 问是否允许更改时选“是”。可能会先出现“Windows 已保护你的电脑”，因为这个安装包没有数字签名，点“更多信息 > 仍要运行”。
 2. 按提示下一步。“没有 WSL 时自动安装 WSL”默认勾着。
 3. 装完：
    - 这次装了 WSL 的，完成页会让你重启。重启后程序会自己打开，并进入“环境”页。
@@ -70,9 +79,9 @@
    - 启动 3 个实例。
 5. 全部显示“好了”之后，回到“实例”“画面”“一控多”“脚本”各页，用法和以前一样。以后直接双击桌面上的图标就行。
 
-**文档里的 Ubuntu 命令**（`start_instances.sh`、`stop_instances.sh`、`watchdog.sh` 等）：安装版的脚本在安装目录的 `app\wsl` 里，在 Ubuntu 里先 `cd "/mnt/c/Program Files/AndroidMulti/app/wsl"` 再运行。
+**文档里的 Ubuntu 命令**（`start_instances.sh`、`stop_instances.sh`、`watchdog.sh` 等）：安装版的脚本在安装目录的 `app\wsl` 里，在 Ubuntu 里先进到那里再运行，例如装在 `D:\AndroidMulti` 时是 `cd /mnt/d/AndroidMulti/app/wsl`，装在默认目录时是 `cd "/mnt/c/Program Files/AndroidMulti/app/wsl"`。
 
-**设置文件**：`%APPDATA%\AndroidMulti\config.json`，可以填 `"wsl_distro": "Ubuntu"`（装了多个发行版时指定用哪个）、`"wsl_user"`、`"scrcpy_dir"`、`"mirror": "镜像站域名"`（下载安卓镜像慢时用）。
+**设置文件**：`%APPDATA%\AndroidMulti\config.json`，可以填 `"wsl_distro": "Ubuntu"`（装了多个发行版时指定用哪个）、`"wsl_user"`、`"scrcpy_dir"`、`"mirror": "镜像站域名"`（下载安卓镜像慢时用）、`"image"`（换安卓镜像）、`"arm_bridge"`（`none` / `ndk` / `houdini`）。不想手改文件可以用 `amctl config 名字 值`，例如 `amctl config mirror 镜像站域名`；值写 `-` 表示删掉这一项，`amctl config` 不带参数列出当前设置。
 
 **卸载**：开始菜单里的“卸载”。WSL、Ubuntu、Docker 和里面的安卓实例不会删；想换回微软默认内核时，删掉 `.wslconfig` 里 `kernel=` 那一行再 `wsl --shutdown`。
 
@@ -316,23 +325,37 @@ python automation\run_script.py automation\scripts\example_music.py --param apk=
 
 ## 装 ARM 应用（QQ音乐等）
 
-x86 的实例要运行只有 ARM 版本的应用，需要 ARM 转译库。redroid 官方文档说可以用 `libndk_translation`（谷歌的转译库）、`libhoudini` 或 QEMU 来做，但官方镜像里没有，要自己把转译库加进镜像。社区常用的是 GitHub 上的 redroid-script 项目（ayasa520/redroid-script），它从其他安卓系统里取出 `libndk_translation` 加进镜像。按它的说明：
+x86 的实例要运行只有 ARM 版本的应用，需要 ARM 转译库。官方 redroid 镜像里只有 64 位的 `libndk_translation`，没有 32 位的。QQ音乐只带 32 位 ARM 库（`armeabi-v7a`），所以在官方镜像上装得上、打不开。换安装包、重复安装都没用，只能换一个自带 32 位转译的镜像。
 
-- 安卓 11 是唯一确认能用的版本：`python redroid.py -a 11.0.0 -n`，做出的镜像名是 `redroid/redroid:11.0.0_ndk` 这一类（以脚本输出为准）。
-- 安卓 12 要用只有 64 位的版本：`python redroid.py -a 12.0.0_64only -n`，镜像名 `redroid/redroid:12.0.0_64only-ndk`。
+**方式一：Houdini 镜像（第 8 版报告 4.8 实测能打开 QQ音乐首页）**
 
-做好镜像后，在 Ubuntu 里重建实例（会用新的数据卷 `redroid-ndk-data-*`，原来实例里的数据不受影响，也不会带过来）：
+1. 准备一个内置 Houdini 的 redroid 12 镜像。报告 4.8 里用的是一个社区镜像，约 2.3 GB。它不是 redroid 官方做的，Houdini 本身也有自己的许可，所以程序里不写镜像名、不替你下载，用哪个、从哪里来由你决定，请先确认来源可信。
+2. 告诉程序用它（安装版）：
+   ```bat
+   amctl config image 你准备的镜像名
+   amctl config arm_bridge houdini
+   ```
+3. 在 Ubuntu 里删掉旧容器（安卓里的数据在数据卷里，不受影响），再在管理界面点“启动实例”：
+   ```bash
+   cd /mnt/d/AndroidMulti/app/wsl      # 换成你的安装目录
+   bash stop_instances.sh --rm
+   ```
+   手动方式也可以直接 `ARM_BRIDGE=houdini IMAGE=你准备的镜像名 bash start_instances.sh 3`。
+4. 确认：`docker exec redroid-1 /system/bin/getprop ro.product.cpu.abilist32` 应该包含 `armeabi-v7a`。
 
-```bash
-cd /mnt/c/android-multi-prototype/wsl
-bash stop_instances.sh --rm
-NDK=1 IMAGE=redroid/redroid:12.0.0_64only-ndk bash start_instances.sh 3   # 镜像名换成你做出来的
-docker exec redroid-1 /system/bin/getprop ro.product.cpu.abilist          # 应该包含 arm64-v8a
-```
+说明：
+- `ARM_BRIDGE=houdini` 会加上报告 4.8 里实测有效的启动参数（打开 native bridge、指定 `libhoudini.so`、32 位和 64 位的 ABI 列表、虚拟 Wi‑Fi）。
+- Houdini 实例用单独的数据卷 `redroid-houdini-data-*`，原来实例里的数据不受影响，也不会带过来，要重新装应用。
+- 没设 `IMAGE` 就用 `houdini` 会直接报错，因为官方镜像里没有 Houdini。镜像里找不到 `/system/lib/libhoudini.so` 时会提示。
+- 换回普通镜像：`amctl config arm_bridge -`、`amctl config image -`，再 `bash stop_instances.sh --rm` 后点“启动实例”。
+- 镜像比官方大，实例内存本来就用到 1.9 到 2.0 GB（上限 2 GB），跑 QQ音乐可能更紧，内存不够时见“调优”。
+- 启动 QQ音乐用脚本里的 `app_start` 或 `am start`，不要用 `monkey`。第一次打开的隐私协议和登录要你自己点。
 
-`NDK=1` 会自动加上转译需要的启动参数（取自 redroid-script 的说明）。要换回普通镜像：`bash stop_instances.sh --rm` 后不带 `NDK` 直接 `bash start_instances.sh 3`。
+**方式二：libndk_translation 镜像**
 
-要提前知道：redroid-script 是第三方项目，它会从网上下载别的系统文件，用不用由你决定；转译会让 ARM 应用比原生慢，也更吃 CPU；我在云端没法做镜像，也没法跑起来验证，这一节完全没测过。转译镜像也可以和我们的自编内核、`ANDROID_NET=1` 一起用，它们互不影响。
+社区的 redroid-script 项目（GitHub 上的 ayasa520/redroid-script）能把谷歌的 `libndk_translation` 加进镜像。安卓 11：`python redroid.py -a 11.0.0 -n`；安卓 12 只有 64 位版本：`python redroid.py -a 12.0.0_64only -n`，**64 位版本跑不了 QQ音乐这类只有 32 位库的应用**。做好后用 `ARM_BRIDGE=ndk`（以前的 `NDK=1` 仍然可用），数据卷是 `redroid-ndk-data-*`。这个方式我没测过，redroid-script 会从网上下载别的系统文件，用不用由你决定。
+
+转译会让 ARM 应用比原生慢、更吃 CPU。转译镜像可以和自编内核、`ANDROID_NET=1` 一起用。
 
 ## 测试方法
 
@@ -419,7 +442,7 @@ QT_QPA_PLATFORM=offscreen python3 tests/qt_smoke.py                     # 管理
 ## 要提前知道的限制
 
 - **没有显卡加速**：WSL2 里的显卡是微软的虚拟驱动提供的，Redroid 用不上，只能用 CPU 软件渲染。所以实例数主要看 CPU 核数，8 GB 显存帮不上忙。3 个实例建议至少 6 核。
-- **ARM 应用**：（第 4 版这里写错了）官方 redroid 镜像不带 ARM 转译，只有 ARM 版本的应用（比如 QQ音乐）装不上，要按“装 ARM 应用”自己做镜像。有模拟器检测的应用可能还是打不开。
+- **ARM 应用**：官方 redroid 镜像没有 32 位 ARM 转译，只有 32 位 ARM 库的应用（比如 QQ音乐）打不开，要按“装 ARM 应用”换镜像。有模拟器检测的应用可能还是打不开。
 - **声音**：实例没有声卡，能不能出声没有验证过，见“第 7 步”里的“声音”。
 - **msync 用了安卓的隐藏接口**：和 scrcpy 用的是同一个（InputManager 的 injectInputEvent），安卓 12 上应该没问题，以后换高版本镜像时如果一控多没反应，先用 `--backend scrcpy`。
 - **自定义内核**：以后 WSL 更新不会自动更新这个内核；需要时重新运行 `build_wsl_kernel.sh`。
@@ -430,19 +453,18 @@ QT_QPA_PLATFORM=offscreen python3 tests/qt_smoke.py                     # 管理
 
 ## 已测试和未测试
 
-已在云端 Linux 上测试（第 8 版）：
-- 全部单元测试 106 项通过（`tests/test_v8.py` 新增 10 项）；一控多界面 `gui_smoke.py` 默认方式和 `--backend scrcpy` 都通过，“多台一起打开网址”三台都打开；管理界面 `qt_smoke.py` 23 项通过
-- 6.1：模拟第 7 版报告里的镜像（系统默认浏览器是 WebView 测试工具，不带包名的查询只返回它）。装好内置浏览器后，能查到“内置浏览器、系统 WebView 测试工具”，“自动”和指定内置浏览器都用内置浏览器打开；有 Chrome 和不认识的浏览器时顺序正确；示例脚本用同一套检测，装过就不再重装
-- 6.2：确认框只有“是”和“否”两个按钮，点“是”返回是；镜像自带测试工具显示中文名
-- 失败现场留档：一台出错、一台“需要你操作”时，各自保存出错信息、截图、界面结构和系统日志，出错的那台带完整的出错位置；全部成功时什么都不存；可以关掉
-- 看护指标：用假的 docker 命令跑 9 轮，每轮每台记一行指标；第二台截图连续出错时只重启它，崩溃目录里有出事前的指标、SurfaceFlinger 和内存信息；模拟“文件数一直涨、内存有余量”时，判断写的是“图形服务自己的问题”
-- 诊断包：包含环境检查、设备信息、看护日志、脚本失败留档；文本里的用户名和用户目录已替换成 `<user>`；WSL 里没有看护日志时会写明。管理界面“导出诊断包”按钮也走通
-- 安装包重新生成（v0.8.0）
+已在云端 Linux 上测试（第 9 版）：
+- 全部单元测试 122 项通过（`tests/test_v9.py` 新增 16 项）；一控多界面 `gui_smoke.py` 默认方式和 `--backend scrcpy` 都通过；管理界面 `qt_smoke.py` 23 项通过
+- 6.1：模拟 Chrome 打开后进程退出（前台回到之前的应用）：“在所选实例里打开”每台显示“出错：Google Chrome 打开后进程退出了……”，约 2 秒就报出；模拟“应用已停止运行”弹窗时显示“崩溃了”；正常的浏览器显示“已确认在前台”。`example_browser.py` 用 Chrome 时两台都显示“出错”、完成 0 轮、保存了出错信息和系统日志，不会再先等 8 秒；用内置浏览器时正常完成、不留档
+- 6.3：用假的 docker 命令、`METRICS_INTERVAL=2` 跑 7 轮，指标每 2 秒一行，7 轮总用时没有被检查拉长
+- 6.4：WSL 的代理提示被过滤，“没有安装发行版”这类真正的错误保留；安装程序里有旧目录检查
+- Houdini：`ARM_BRIDGE=houdini IMAGE=…` 启动时带上报告 4.8 的全部参数和单独的数据卷；不设镜像时报错退出；镜像里没有 `libhoudini.so` 时提示；不设 `ARM_BRIDGE` 时和以前完全一样。`amctl config` 写入、删除、拒绝不合法的值，管理界面“启动实例”会带上设置里的镜像
+- 安装包重新生成（v0.9.0）
 
-没法在云端测试、需要你在 Windows 上验证（**第 8 版请重点测**）：
-- **浏览器检测**：在“浏览器”页点“检查各台浏览器”，装过内置浏览器的台应显示“内置浏览器、系统 WebView 测试工具”；“自动”打开网址应进入内置浏览器；`example_browser.py` 不再每次重装、不再固定等 8 秒
-- **长时间运行和看护指标**：开着 `watchdog.sh` 跑 1 小时（`amctl run automation\scripts\example_feed_swipe.py --param package=com.android.settings --param times=20 --minutes 60 --hard-stop`），看 `~/redroid-crash-logs/metrics-*.csv` 有没有每 30 秒一行；如果又出现图形服务崩溃，把那个崩溃文件夹（特别是 `metrics-summary.txt`）发给我
-- **诊断包**：在“环境”页点“导出诊断包”，看桌面上的 zip 能不能打开、里面有没有你的用户名
-- **现场留档**：跑一次会停在“需要你操作”的脚本（例如不带 apk 的音乐示例），点“打开现场留档”，看截图和界面结构是否正确
-- 中文按钮：环境页换内核的确认框是否显示“是 / 否”
-- 以前就没测的：6.6 选“是”换内核后 WSL 能否启动、真实 Chrome、ARM 转译镜像和 QQ音乐、卸载、自动装 WSL 后重启续装、scrcpy 自动下载
+没法在云端测试、需要你在 Windows 上验证（**第 9 版请重点测**）：
+- **6.1 Chrome 崩溃判定**：装着 Chrome 159 的那台，分别用“在所选实例里打开”和 `example_browser.py --param browser=chrome` 试，应显示“出错”、说明进程退出，`amctl run` 返回非零，并在“打开现场留档”里有这次的文件夹；Chrome 137 正常打开时应显示“已确认在前台”，脚本完成
+- **Houdini 接入正式三台**：按“装 ARM 应用”方式一设好镜像，三台一起启动，确认 `abilist32` 有 `armeabi-v7a`，三台都能打开 QQ音乐；方便的话再试登录后搜歌、播放
+- **看护 1 小时**：开着 `watchdog.sh` 跑 1 小时，看 `metrics-*.csv` 是否每 30 秒一行；能的话人为结束一次图形服务（`docker exec redroid-1 pkill surfaceflinger`）或停掉一个容器，看崩溃目录和 `metrics-summary.txt`
+- **安装旧目录提示**：再装一次时，如果 `C:\Program Files\AndroidMulti` 还在、这次装到 `D:\AndroidMulti`，选目录后应弹出提醒
+- **状态说明**：`amctl status` 和“环境”页内核一行不再出现 localhost 代理提示
+- 以前就没测的：6.6 选“是”换内核后 WSL 能否启动、卸载、自动装 WSL 后重启续装、scrcpy 自动下载、需要 Trichrome 的 Chrome 分包版、其他第三方浏览器、Qt 文件对话框的中文
