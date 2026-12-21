@@ -252,7 +252,8 @@ class MainWindow(QMainWindow):
 
         grid = QGridLayout()
         buttons = (("停止所选", self.stop_selected), ("重启所选", self.restart_selected),
-                   ("连接 adb", self.connect_adb), ("刷新", self.refresh))
+                   ("连接 adb", self.connect_adb), ("刷新", self.refresh),
+                   ("常用应用……", self.manage_apps), ("WebGL1 兼容模式……", self.toggle_webgl))
         self.op_buttons = []
         for i, (text, fn) in enumerate(buttons):
             b = QPushButton(text)
@@ -343,6 +344,9 @@ class MainWindow(QMainWindow):
             self._fill_table()
             if docker_err is not None:
                 self.status.setText(f"读不到 Docker 实例（{str(docker_err)[-120:]}），改为显示 adb 里的设备")
+            if getattr(self, "_apps_after_start", False):
+                self._apps_after_start = False
+                self.install_presets(auto=True)
         self._bg("刷新", fn, done)
 
     def start_instances(self):
@@ -352,9 +356,81 @@ class MainWindow(QMainWindow):
 
     def _after_start(self, res, err):
         if err is None:
+            # 第 10 版（报告 5.3）：连上以后自动补装常用应用
+            import apps as A
+            self._apps_after_start = bool(A.preset_files()[0])
             self.connect_adb()
         else:
             self.refresh()
+
+    # ---- 第 10 版：常用应用（报告 5.3） ----
+    def _running_serials(self):
+        return [i.serial for i in self.instances if i.running and i.serial]
+
+    def manage_apps(self):
+        import apps as A
+        files, missing = A.preset_files()
+        if files or missing:
+            names = "\n".join(os.path.basename(f) for f in files) or "（没有）"
+            gone = ("\n\n找不到的文件：\n" + "\n".join(missing)) if missing else ""
+            if not ask_yes_no(self, "常用应用", f"现在的常用应用：\n{names}{gone}\n\n要重新选安装包吗？"
+                              "（选“否”就把现在这些装到左边勾选的实例里）"):
+                self.install_presets()
+                return
+        picked, _ = QFileDialog.getOpenFileNames(
+            self, "选常用应用的安装包（可多选，例如 Chrome 137 的 APK 和 QQ音乐的 APK）", "",
+            "安卓安装包 (*.apk *.apks *.xapk *.apkm *.zip)")
+        if not picked:
+            return
+        try:
+            plan = self.BR.plan_install(picked)
+        except Exception as e:
+            QMessageBox.warning(self, "常用应用", str(e))
+            return
+        A.save_presets(picked)
+        lines = self.BR.describe_plan(plan)
+        if ask_yes_no(self, "常用应用", "已记下，以后每次点“启动实例”都会自动补装：\n" + "\n".join(lines)
+                      + "\n\n现在就装到左边勾选的实例里吗？"):
+            self.install_presets()
+
+    def install_presets(self, auto=False):
+        import apps as A
+        files, missing = A.preset_files()
+        serials = self._running_serials() if auto else self.selected_serials()
+        if not files or not serials:
+            if not auto:
+                QMessageBox.information(self, "常用应用", "没有可装的安装包，或左边没有勾选已开机的实例")
+            return
+        for f in missing:
+            self._blog(f"常用应用找不到：{f}")
+
+        def done(res, err):
+            if err is not None or not res:
+                return
+            for line in A.summarize(res):
+                self._blog(line)
+            bad = sum(1 for r in res.values() if isinstance(r, Exception)) + sum(
+                1 for r in res.values() if not isinstance(r, Exception) for _, e in r if e not in (None, "已装过"))
+            self._set_busy("常用应用都装好了，图标在桌面上" if not bad
+                           else f"常用应用有 {bad} 处没装上，原因见“浏览器”页日志")
+        self._bg(f"给 {len(serials)} 台补装常用应用（几台同时装，进度见“浏览器”页日志）",
+                 lambda: A.ensure_apps(self.adb, serials, files, self._blog), done)
+
+    def toggle_webgl(self):
+        import apps as A
+        from devices import load_config, save_config
+        serials = self.selected_serials()
+        on_now = str(load_config().get("webgl_compat", "1")) != "0"
+        turn_on = ask_yes_no(
+            self, "WebGL1 兼容模式",
+            f"现在是{'打开' if on_now else '关闭'}的。打开后，实例里的系统 WebView 不再屏蔽 WebGL1，"
+            "应用里的 H5 小游戏（例如 QQ音乐直播间的小游戏）能加载。\n\n"
+            "选“是”打开，选“否”关闭。会改左边勾选的、正在运行的实例，以后启动实例也照这个设置。"
+            "已经打开的应用要关掉重开才生效。")
+        save_config(webgl_compat="1" if turn_on else "0")
+        if serials:
+            self._bg("WebGL1 兼容模式" + ("打开" if turn_on else "关闭"),
+                     lambda: A.set_webgl(self.adb, serials, turn_on, self._blog))
 
     def stop_selected(self):
         names = [i.name for i in self.selected() if i.state != "adb"]
@@ -408,7 +484,7 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(w)
         tip = QLabel("在勾选的实例里同时打开同一个网址。可以一键装“内置浏览器”（基于系统 WebView，也就是 Chromium "
                      "内核）；想用 Google Chrome 要你自己准备 x86_64 的单个 APK 安装包（Chrome 不允许随软件分发；"
-                     "最新版 159 在实例上会崩溃，137 实测可用）。打开后程序会确认浏览器在前台，崩溃会报出来。"
+                     "最新版 159 在实例上会崩溃，137 实测可用）。打开后程序会盯 12 秒（Houdini 镜像 18 秒）再复查一次，浏览器稳定运行才算打开，崩溃会报出来。"
                      "Chrome 第一次打开要你自己点“Continue / 接受并继续”，可以在一控多窗口里点一次，几台一起完成；"
                      "顶部的“No internet connection”提示可以忽略。")
         tip.setWordWrap(True)

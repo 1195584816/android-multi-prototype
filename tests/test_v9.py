@@ -21,6 +21,7 @@ sys.path.insert(0, HERE)
 
 import browser as BR  # noqa: E402
 BR.DEFAULT_VERIFY = 1.5
+BR.RECHECK_DELAY = 0.3   # 第 10 版：测试里复查只等 0.3 秒
 from test_v7 import FakeAdbCase, SER  # noqa: E402
 
 CHROME = "com.android.chrome"
@@ -68,7 +69,7 @@ class TestOpenVerify(FakeAdbCase):
         logs = []
         res = BR.open_on_all(self.adb, SER[:2], "example.com", log=logs.append)
         self.assertTrue(all(e is None for _, e in res.values()), res)
-        self.assertTrue(all("已确认在前台" in t for t in logs))
+        self.assertTrue(all("已确认稳定运行" in t for t in logs if t.startswith("[")))
 
     def test_chrome_crash_reported(self):
         """第 8 版报告 6.1：Chrome 159 打开后崩溃，以前仍显示“已打开”。"""
@@ -122,6 +123,10 @@ class FakeD:
 
     def swipe(self, *a):
         self.swipes += 1
+
+    def dump_hierarchy(self):          # 第 10 版：示例脚本每轮只读一次整屏界面
+        done = '<node text="完成" content-desc="页面状态" bounds="[0,0][10,10]"/>' if self.builtin_done else ""
+        return f'<?xml version="1.0"?><hierarchy>{done}</hierarchy>'
 
     def __call__(self, **sel):
         return FakeSel(self, sel)

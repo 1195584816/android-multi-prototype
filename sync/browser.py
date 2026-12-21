@@ -397,9 +397,10 @@ def explain_state(st, pkg):
     return None
 
 
-def verify_open(shell, pkg, seconds=6.0, interval=0.7, sleep=None):
+def verify_open(shell, pkg, seconds=12.0, interval=1.0, sleep=None):
     """打开以后盯一会儿：浏览器要一直活着并且在最前面。shell(cmd) -> 输出文字。
-    返回 None 表示正常，否则返回中文原因。seconds 要够长，Chrome 159 是打开约 5 秒后才崩溃的。"""
+    返回 None 表示正常，否则返回中文原因。
+    第 10 版：默认盯 12 秒、每秒查一次。Houdini 镜像上 Chrome 159 是打开 6 到 8 秒后才崩溃的（第 9 版报告 5.1）。"""
     import time as _t
     sleep = sleep or _t.sleep
     end = _t.monotonic() + seconds
@@ -415,6 +416,19 @@ def verify_open(shell, pkg, seconds=6.0, interval=0.7, sleep=None):
         sleep(interval)
 
 
+def check_now(shell, pkg):
+    """只查一次：浏览器还活着、在前台就返回 None，否则返回中文原因。"""
+    return explain_state(parse_state(shell(state_cmd(pkg)), pkg), pkg)
+
+
+def native_bridge(adb, serial):
+    """实例用的 ARM 转译库（libhoudini.so / libndk_translation.so），没有时返回空字符串。"""
+    try:
+        return _sh(adb, serial, "getprop ro.dalvik.vm.native.bridge", timeout=10).strip()
+    except Exception:
+        return ""
+
+
 def open_url(adb, serial, url, package=None):
     """在一台里打开网址。成功返回 None，失败返回中文原因。"""
     out = _sh(adb, serial, open_url_cmd(url, package), timeout=20)
@@ -425,14 +439,15 @@ def open_url(adb, serial, url, package=None):
     return None
 
 
-def install_group(adb, serial, group, log=print):
-    """装一个包（可能是多个分包）。成功返回 None，失败返回中文原因。"""
+def install_group(adb, serial, group, log=print, extra_args=()):
+    """装一个包（可能是多个分包）。成功返回 None，失败返回中文原因。
+    extra_args：第 10 版，常用应用装机时带 --install-reason 4（按“用户安装”登记，桌面才会放图标）。"""
     files = group["files"]
     name = display_name(group["package"])
     if len(files) == 1:
-        cmd = ["install", "-r", files[0]]
+        cmd = ["install", "-r"] + list(extra_args) + [files[0]]
     else:
-        cmd = ["install-multiple", "-r"] + files
+        cmd = ["install-multiple", "-r"] + list(extra_args) + files
     rc, out = _run(adb, cmd, serial, 600)
     text = out.strip()
     if rc == 0 and "Success" in text:
@@ -493,14 +508,35 @@ def survey(adb, serials):
     return _parallel(serials, lambda s: {"browsers": installed_browsers(adb, s), "webview": webview_info(adb, s)})
 
 
-DEFAULT_VERIFY = 6.0   # 第 9 版：打开后盯几秒（Chrome 159 打开约 5 秒后才崩溃）
+DEFAULT_VERIFY = 12.0   # 第 10 版：打开后盯几秒（第 9 版的 6 秒在 Houdini 镜像上不够）
+HOUDINI_FACTOR = 1.5    # Houdini 镜像上再长一半（默认 18 秒），转译让 Chrome 启动和崩溃都更慢
+RECHECK_DELAY = 3.0     # 全部盯完后再等几秒，每台再查一次才汇总“都已打开”
+
+
+def verify_seconds(adb, serial, verify=None):
+    """这台打开后要盯几秒：参数 > 设置文件的 browser_verify > 默认（Houdini 镜像更长）。"""
+    if verify is not None:
+        return float(verify)
+    try:
+        from devices import load_config
+        v = load_config().get("browser_verify")
+        if v not in (None, ""):
+            return max(0.0, float(v))
+    except Exception:
+        pass
+    if "houdini" in native_bridge(adb, serial).lower():
+        return DEFAULT_VERIFY * HOUDINI_FACTOR
+    return DEFAULT_VERIFY
 
 
 def open_on_all(adb, serials, url, wanted="auto", log=print, verify=None):
     """先查好每台用哪个浏览器，再让所有台在同一时刻发出打开命令。
-    第 9 版：打开后再盯 verify 秒，浏览器崩溃、进程退出或不在前台都算没打开（0 表示不检查）。
+    第 9 版：打开后再盯一会儿，浏览器崩溃、进程退出或不在前台都算没打开（verify=0 表示不检查）。
+    第 10 版：默认盯 12 秒（Houdini 镜像 18 秒，设置文件 browser_verify 可改），每秒查一次；
+    全部盯完后再等 3 秒、每台再查一次，才算打开。
     返回 {serial: (包名或 None, 失败原因或 None)}。"""
     import threading
+    import time as _t
     url = normalize_url(url)
     extra = [wanted] if wanted and wanted != "auto" else []
     found = _parallel(serials, lambda s: installed_browsers(adb, s, extra))
@@ -518,16 +554,27 @@ def open_on_all(adb, serials, url, wanted="auto", log=print, verify=None):
         else:
             plan[s] = (pkg, None)
     ready = [s for s in serials if plan[s][0]]
+    secs = _parallel(ready, lambda s: verify_seconds(adb, s, verify)) if ready else {}
+    secs = {s: (v if isinstance(v, float) else DEFAULT_VERIFY) for s, v in secs.items()}
+    if ready and max(secs.values()):
+        log(f"打开后确认浏览器稳定运行，最多约 {max(secs.values()) + RECHECK_DELAY:.0f} 秒……")
     gate = threading.Barrier(len(ready)) if ready else None
 
     def go(s):
         gate.wait(timeout=30)          # 几台同时发出，开始加载的时间相差很小
         err = open_url(adb, s, url, plan[s][0])
-        secs = DEFAULT_VERIFY if verify is None else verify
-        if err is None and secs:
-            err = verify_open(lambda c: _sh(adb, s, c, timeout=15), plan[s][0], secs)
+        if err is None and secs[s]:
+            err = verify_open(lambda c: _sh(adb, s, c, timeout=15), plan[s][0], secs[s])
         return err
     out = _parallel(ready, go) if ready else {}
+    # 第 10 版：再等几秒，每台再查一次（报告 5.1：晚崩溃的那台不能算进“都已打开”）
+    ok = [s for s in ready if out.get(s) is None and secs[s]]
+    if ok and RECHECK_DELAY:
+        _t.sleep(RECHECK_DELAY)
+        again = _parallel(ok, lambda s: check_now(lambda c: _sh(adb, s, c, timeout=15), plan[s][0]))
+        for s in ok:
+            if again[s] is not None:
+                out[s] = again[s] if not isinstance(again[s], Exception) else f"复查失败：{again[s]}"
     result = {}
     for s in serials:
         pkg, err = plan[s]
@@ -535,7 +582,12 @@ def open_on_all(adb, serials, url, wanted="auto", log=print, verify=None):
             e = out[s]
             err = str(e) if isinstance(e, Exception) else e
         result[s] = (pkg, err)
-        log(f"[{s}] " + (f"用 {display_name(pkg)} 打开 {url}，已确认在前台" if not err else f"没打开：{err}"))
+        if err:
+            log(f"[{s}] 没打开：{err}")
+        elif secs.get(s):
+            log(f"[{s}] 用 {display_name(pkg)} 打开 {url}，已确认稳定运行 {secs[s] + RECHECK_DELAY:.0f} 秒")
+        else:
+            log(f"[{s}] 用 {display_name(pkg)} 打开 {url}（没有检查是否在前台）")
     return result
 
 

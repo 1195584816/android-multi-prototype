@@ -15,6 +15,9 @@
 #          houdini 时必须把 IMAGE 设成你自己找来、确认过来源和许可的带 Houdini 的镜像；本程序不提供也不下载
 #          这类镜像。启动参数是第 8 版测试报告 4.8 里实测有效的那一组。数据卷默认换成 redroid-houdini-data-*。
 #   DATA_PREFIX (redroid-data，NDK=1 时 redroid-ndk-data，houdini 时 redroid-houdini-data)：数据卷名字的前缀
+#   WEBGL_COMPAT (1)：第 10 版。1 = 开机后写入 /data/local/tmp/webview-command-line，让系统 WebView 忽略 GPU 黑名单，
+#          网页和应用里的 H5 小游戏能用 WebGL1（第 9 版报告 3.8：QQ音乐直播间小游戏一直“加载中”就是这个原因）。
+#          只对之后启动的应用生效；0 = 删掉这个文件（只删本程序写的那一行），恢复 WebView 默认。
 #   RESAMPLE (0)：第 6 版。0 = 关闭安卓的触摸重采样（ro.input.resampling=0），各台按同一串事件
 #          算出的手指位置不再受各自帧节拍影响，一控多更一致；设为 1 保持安卓默认（开着）。
 # 注意：这些参数只对新建的实例生效。已有实例要先 bash stop_instances.sh --rm 再运行本脚本
@@ -37,6 +40,9 @@ FPS="${FPS:-20}"
 BASE_PORT="${BASE_PORT:-5556}"
 NDK="${NDK:-0}"
 RESAMPLE="${RESAMPLE:-0}"
+WEBGL_COMPAT="${WEBGL_COMPAT:-1}"
+WEBGL_LINE="_ --ignore-gpu-blocklist"
+WEBGL_FILE=/data/local/tmp/webview-command-line
 ARM_BRIDGE="${ARM_BRIDGE:-none}"
 [[ "$NDK" == "1" ]] && ARM_BRIDGE=ndk
 [[ "$ARM_BRIDGE" == "ndk" ]] && NDK=1
@@ -147,6 +153,13 @@ for i in $(seq 1 "$N"); do
       echo "  $name 已开机"
       if [[ "$ARM_BRIDGE" == "houdini" ]] && ! docker exec "$name" /system/bin/ls /system/lib/libhoudini.so >/dev/null 2>&1; then
         echo "  注意：$name 里找不到 /system/lib/libhoudini.so，这个镜像可能不带 Houdini，32 位 ARM 应用仍然打不开"
+      fi
+      # 第 10 版：WebGL1 兼容模式（第 9 版报告 3.8）
+      if [[ "$WEBGL_COMPAT" == "1" ]]; then
+        docker exec "$name" /system/bin/sh -c "echo '$WEBGL_LINE' > $WEBGL_FILE && chmod 644 $WEBGL_FILE" \
+          && echo "  $name 已打开 WebGL1 兼容模式" || echo "  注意：$name 没能打开 WebGL1 兼容模式"
+      else
+        docker exec "$name" /system/bin/sh -c "[ \"\$(cat $WEBGL_FILE 2>/dev/null)\" = '$WEBGL_LINE' ] && rm -f $WEBGL_FILE" || true
       fi
       break
     fi

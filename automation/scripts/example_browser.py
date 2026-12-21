@@ -7,6 +7,9 @@
   scrolls   页面打开后几台一起往下翻几次，默认 3
   wait      等页面加载最多几秒，默认 30
 
+第 10 版：等加载时每轮只读一次整屏界面（以前每轮要问十几次，Houdini 镜像上一轮要十几秒，
+第 9 版报告里查出崩溃用了 191.8 秒），浏览器状态每秒查一次，超时按真实时间算。
+
 第 9 版：等加载和翻页时每秒确认一次浏览器还活着、在最前面。浏览器崩溃、进程退出或被别的界面挡住时，
 这台显示“出错”并保存现场留档，不会再算“完成”。
 
@@ -19,6 +22,7 @@ Google Chrome 不能随软件分发，要先用管理界面“浏览器”页的
 见 README“浏览器”。
 """
 import os
+import re
 import sys
 import time
 
@@ -101,44 +105,58 @@ def check_browser(d, pkg, state):
     return st
 
 
+_NODE = re.compile(r"<node\b([^>]*)>")
+_ATTR = re.compile(r'([\w-]+)="([^"]*)"')
+
+
+def screen_nodes(d):
+    """第 10 版：读一次整屏界面，返回每个控件的属性（text、content-desc、resource-id）。"""
+    try:
+        xml = d.dump_hierarchy() or ""
+    except Exception:
+        return []
+    return [dict(_ATTR.findall(m.group(1))) for m in _NODE.finditer(xml)]
+
+
 def wait_loaded(d, ctx, pkg, url, timeout):
     """等页面加载完。内置浏览器看“页面状态”；其他浏览器看地址栏和进度条。
-    第 9 版：每秒确认一次浏览器还活着、在前台，否则报错（不再“固定等 8 秒”后算完成）。"""
-    host = url.split("://", 1)[-1].split("/")[0]
-    end = time.monotonic() + timeout
+    第 9 版：每秒确认一次浏览器还活着、在前台，否则报错（不再“固定等 8 秒”后算完成）。
+    第 10 版：每轮只读一次整屏界面再在里面找，Houdini 这种慢环境也能按时结束。"""
+    host = url.split("://", 1)[-1].split("/")[0].split(":")[0]
+    start = time.monotonic()
+    end = start + timeout
     state = {}
-    last_check = 0.0
     while time.monotonic() < end:
         ctx.check()
-        if time.monotonic() - last_check >= 1.0:
-            check_browser(d, pkg, state)
-            last_check = time.monotonic()
+        check_browser(d, pkg, state)
+        nodes = screen_nodes(d)
         if pkg == BR.BUILTIN_PKG:
-            st = d(description="页面状态")
-            text = st.get_text() if st.exists else ""
+            text = next((n.get("text", "") for n in nodes if n.get("content-desc") == "页面状态"), "")
             if text == "完成":
                 return True
             if text.startswith("出错"):
                 raise RuntimeError(f"网页没打开：{text}")
         else:
+            texts = {n.get("text", "") for n in nodes} | {n.get("content-desc", "") for n in nodes}
             for t in CHROME_FRE_TEXTS:
-                if d(text=t).exists:
+                if t in texts:
                     raise NeedsUser(f"{BR.display_name(pkg)} 第一次打开在问“{t}”。接受条款和登录要你自己决定，"
                                     "请在一控多里点一次，再重新运行")
-            bar = d(resourceId=f"{pkg}:id/url_bar")
-            busy = d(resourceId=f"{pkg}:id/progress").exists or d(resourceId=f"{pkg}:id/progress_bar").exists
-            if bar.exists and host.split(":")[0] in (bar.get_text() or "") and not busy:
+            ids = {n.get("resource-id", ""): n for n in nodes}
+            bar = ids.get(f"{pkg}:id/url_bar")
+            busy = f"{pkg}:id/progress" in ids or f"{pkg}:id/progress_bar" in ids
+            if bar is not None and host in bar.get("text", "") and not busy:
                 return True
-            if not bar.exists and time.monotonic() > end - timeout + 8:
+            if bar is None and nodes and time.monotonic() > start + 8:
                 # 第 8 版（报告 6.3）：把原因写进日志，不让人误以为加载用了 8 秒
                 # 第 9 版（报告 6.1）：继续之前先确认浏览器还活着、在前台
                 check_browser(d, pkg, {"seen_alive": True, "bad": 2})
-                ctx.log(f"{BR.display_name(pkg)} 的界面认不出加载进度，确认它在前台后，固定等了 8 秒继续"
+                ctx.log(f"{BR.display_name(pkg)} 的界面认不出加载进度，确认它在前台后，等了 8 秒继续"
                         "（加载用时没有记录）")
                 return None
         ctx.sleep(0.5)
     check_browser(d, pkg, {"seen_alive": True, "bad": 2})
-    ctx.log(f"等了 {timeout} 秒页面还没加载完，浏览器还在前台，照样继续")
+    ctx.log(f"等了 {timeout:g} 秒页面还没加载完，浏览器还在前台，照样继续")
     return False
 
 

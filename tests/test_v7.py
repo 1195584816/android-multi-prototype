@@ -19,6 +19,7 @@ sys.path.insert(0, HERE)
 
 import browser as BR  # noqa: E402
 BR.DEFAULT_VERIFY = 1.0   # 第 9 版：测试里打开后只盯 1 秒
+BR.RECHECK_DELAY = 0.2
 
 FX = os.path.join(HERE, "fixtures")
 SER = ["127.0.0.1:5556", "127.0.0.1:5557", "127.0.0.1:5558"]

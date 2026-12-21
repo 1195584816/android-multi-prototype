@@ -41,6 +41,9 @@ REMOTE_APK = "/data/local/tmp/msync-music.apk"
 
 # 可以直接点掉的东西：开屏广告、升级提示、青少年模式提醒。只点“跳过/关闭/以后再说”这类按钮。
 DISMISS_TEXTS = ("跳过", "以后再说", "暂不升级", "下次再说", "我知道了", "暂不开启", "Skip", "Not now")
+# 第 10 版（第 9 版报告 5.2）：QQ音乐的“马上升级”弹窗只点同一个弹窗里的“取消”，不点升级。
+UPGRADE_HINTS = ("马上升级", "立即升级", "立即更新", "发现新版本")
+UPGRADE_CANCEL = ("取消", "暂不升级", "以后再说", "下次再说")
 # 要你自己来的：协议、登录、权限。看到这些就停下。
 AGREEMENT_HINTS = ("用户协议", "隐私政策", "隐私保护", "个人信息保护")
 LOGIN_HINTS = ("QQ登录", "微信登录", "手机号登录", "一键登录", "登录后", "请先登录", "立即登录")
@@ -143,30 +146,60 @@ def is_playing(d, package):
 
 
 # ---------------- 界面 ----------------
+_NODE = re.compile(r"<node\b([^>]*)>")
+_ATTR = re.compile(r'([\w-]+)="([^"]*)"')
+_BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+
+
 def page_texts(d):
     xml = d.dump_hierarchy()
     return " ".join(re.findall(r'(?:text|content-desc)="([^"]+)"', xml)), xml
 
 
+def node_center(xml, words):
+    """第 10 版：在已经读到的界面里找文字正好是 words 之一的控件，返回 (文字, x, y)；找不到返回 None。
+    直接按坐标点，不再用 d(text=...) 去等：开屏广告的“跳过”一两秒就消失，等它会超时报错（第 9 版报告 5.2）。"""
+    for m in _NODE.finditer(xml):
+        a = dict(_ATTR.findall(m.group(1)))
+        label = a.get("text") or a.get("content-desc") or ""
+        label = re.sub(r"[\d\s]+|秒", "", label)     # “跳过 3”“5秒 跳过”这类带倒计时的也算
+        b = _BOUNDS.match(a.get("bounds", ""))
+        if label in words and b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            if x2 > x1 and y2 > y1:
+                return label, (x1 + x2) // 2, (y1 + y2) // 2
+    return None
+
+
 def check_blockers(d, ctx, package):
-    """处理弹窗：能点掉的点掉，要你决定的就停下。返回是否点掉了什么。"""
+    """处理弹窗：能点掉的点掉，要你决定的就停下。返回是否点掉了什么。
+    第 10 版：只读一次界面；“跳过”之类按坐标点，点不到也不报错；升级弹窗只点“取消”。"""
     texts, xml = page_texts(d)
     pkg = (d.app_current() or {}).get("package", "")
     if pkg in PERMISSION_PKGS or "permissioncontroller" in xml:
         raise NeedsUser("系统在请求权限（允许或拒绝由你决定），请在一控多里点一次，再重新运行")
     if any(h in texts for h in AGREEMENT_HINTS) and ("同意" in texts or "Agree" in texts):
         raise NeedsUser("第一次打开要同意用户协议和隐私政策，请你自己看过后在一控多里点一次，再重新运行")
-    for t in DISMISS_TEXTS:
-        el = d(text=t)
-        if el.exists:
-            el.click()
-            ctx.log(f"点掉了“{t}”")
+    if any(h in texts for h in UPGRADE_HINTS):
+        hit = node_center(xml, UPGRADE_CANCEL)
+        if hit:
+            d.click(hit[1], hit[2])
+            ctx.log(f"升级提示：点了“{hit[0]}”，没有升级")
             ctx.sleep(1)
             return True
+    hit = node_center(xml, DISMISS_TEXTS)
+    if hit:
+        try:
+            d.click(hit[1], hit[2])
+            ctx.log(f"点掉了“{hit[0]}”")
+        except Exception as e:      # 广告已经自己消失了也没关系，接着往下走
+            ctx.log(f"想点“{hit[0]}”没点到（{type(e).__name__}），继续")
+        ctx.sleep(1)
+        return True
     return False
 
 
-def ensure_foreground(d, ctx, package, timeout=25):
+def ensure_foreground(d, ctx, package, timeout=45):   # 第 10 版：Houdini 上启动慢，从 25 秒放宽
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         ctx.check()

@@ -4,19 +4,20 @@
 
 源码仓库（不公开）：https://github.com/1195584816/android-multi-prototype 。仓库里不放安装包和压缩包（超过 GitHub 单个文件 100 MB 的限制，用 `packaging/build_installer.sh` 重新生成），也不放内置浏览器的签名文件 `browser/signing.keystore`（压缩包里有，请单独保存好；丢了以后，新版内置浏览器要先卸载旧的才能装上）。
 
-## 第 9 版改了什么
+## 第 10 版改了什么
 
-按第 8 版测试报告第 6 节做的。以前各版的改动见 `CHANGELOG.md`。
+按第 9 版测试报告第 5 节做的。以前各版的改动见 `CHANGELOG.md`。
 
-- **6.1 浏览器崩溃后不再报“完成”（重点）**：`example_browser.py` 等加载和翻页时，每秒确认一次浏览器进程还在、而且在最前面。进程退出、出现“已停止运行 / 无响应”的系统弹窗、或连续 3 秒被别的界面挡住，这台就显示“出错”，原因里写明是崩溃还是被挡住，并保存现场留档，命令行返回非零。认不出加载进度时也要先确认浏览器还在前台，才固定等 8 秒继续。管理界面“浏览器”页、一控多的“多台一起打开网址”和 `amctl browser open` 打开后会等几秒确认浏览器在前台，崩了显示“出错”，不再显示“已打开”。
-- **6.2 Chrome 兼容说明**：见下面“浏览器 > Chrome 哪个版本能用”。159 在实例里一打开就崩，137 可用；单个 APK 不需要 Trichrome，只有分包版（BUNDLE）才需要。装包失败时的提示也改了。
-- **6.3 资源记录间隔**：`watchdog.sh` 改成按时钟每 30 秒记一行（`METRICS_INTERVAL=30` 可调），不再因为检查本身花的时间拉长到 40 秒。看护主循环的间隔也扣掉了检查用掉的时间。
-- **6.4 小问题**
-  - `amctl status` 和“环境”页不再把 WSL 的“检测到 localhost 代理配置……”提示混进状态说明。这条提示不影响使用。
-  - Chrome 顶部的“No internet connection”横幅可以忽略，见“浏览器”。
-  - 安装时如果发现 `C:\Program Files\AndroidMulti` 里还有旧版本、这次又装到了别的目录，会提醒你装完手动删掉旧目录，可以顺手打开它看看。安装程序不会自动删。
-- **ARM 转译镜像可以接入正式三台（报告 4.8）**：新增 `ARM_BRIDGE=houdini`，会加上报告 4.8 里实测有效的启动参数，见“装 ARM 应用”。镜像要你自己准备，程序里不写镜像名。安装版可以用 `amctl config` 记住镜像和转译方式，管理界面“启动实例”和“一键设置”都会带上。
-- 版本号 0.9.0。
+- **5.1 Houdini 镜像上不再误报“已打开”（重点）**：打开网址后改成盯 12 秒、每秒查一次，Houdini 镜像上自动延长到 18 秒；盯完再等 3 秒，每台再查一次，浏览器一直活着、在最前面才算打开。管理界面“浏览器”页、一控多的“多台一起打开网址”和 `amctl browser open` 都用这一套，日志里写“已确认稳定运行 15 秒”。确认时间可以改：`amctl config browser_verify 秒数`，或命令行 `--verify 秒数`（0 表示不检查）。
+- **5.2 示例脚本在 Houdini 上更快**
+  - `example_browser.py` 等加载时每轮只读一次整屏界面，以前每轮要问十几次。等待时间按真实时间算，第 9 版报告里 191.8 秒才报出的崩溃，现在几秒就能报出。
+  - `example_music.py` 的开屏广告“跳过”按读到的位置直接点，按钮已经消失也不报错，接着往下走（以前会等 20 秒后报 UiObjectNotFoundError）。带倒计时的“跳过 3”也认得。
+  - QQ音乐的“马上升级”弹窗：只点同一个弹窗里的“取消”，日志写“没有升级”。
+- **5.2 看护三台同时记指标**：到了 30 秒的计划时间，几台同时采集，记同一个时间，不再出现 33 秒、27 秒交替。
+- **3.8 WebGL1 兼容模式（默认打开）**：每次启动实例时写入 `/data/local/tmp/webview-command-line`，系统 WebView 不再屏蔽 WebGL1，QQ音乐直播间这类 H5 小游戏能加载。见下面“常用应用和 WebGL1 兼容模式”。
+- **5.3 启动后桌面就有常用应用**：在管理界面点“常用应用……”选好你自己准备的安装包（例如 Chrome 137 和 QQ音乐），以后每次“启动实例”都会几台同时补装缺的应用，图标放到桌面上。见下面“常用应用和 WebGL1 兼容模式”。
+- `stop_instances.sh` 只停、只删 `redroid-数字` 这几台，你另开的测试容器（例如 `redroid-houdini-test`）不会再被一起删掉。要连它们一起停：`ALL=1 bash stop_instances.sh --rm`。
+- 版本号 0.10.0。
 
 ## 浏览器
 
@@ -37,6 +38,7 @@
 | 137.0.7151.115（x86 / x86_64，单个 APK，安卓 8.0 以上） | 能装、能识别、能打开网页，**推荐用这个** |
 | 159.0.8154.112（x86_64，单个 APK，安卓 10 以上） | 能装，但一打开就崩溃，不能用 |
 
+- **Houdini 镜像上**：137 也能用（第一次打开点 Continue 后正常）。159 不是马上崩，而是打开 6 到 8 秒后才崩，所以第 10 版在 Houdini 镜像上把确认时间延长到 18 秒，再隔 3 秒复查一次。
 - 159 崩溃时日志里是 `SharedMemoryRegionGetProtectionFlags failed (ENOENT)` 和 `SIGTRAP`。实例里没有 `/dev/ashmem` 和 `/dev/memfd`，可能和这个有关，但还没确认。新版 Chrome 在 redroid 上都可能这样，装新版本前先用“在所选实例里打开”试一次：第 9 版打开后会确认 Chrome 在前台，崩了直接显示“出错”。崩了就换回 137 这类旧一点的版本。
 - **单个 APK 和分包（BUNDLE）**：下载页上标着 APK 的是单个安装包，直接装就行，不需要 Trichrome（137 和 159 都是这样）。标着 BUNDLE 的是分包版，需要同版本的 Trichrome Library 一起装，或者换成同版本的 APK。以前 README 说“安卓 10 以上的 Chrome 都要先装 Trichrome”，这不对。
 - **“No internet connection”横幅**：Chrome 137 打开网页正常、实例也能上网时，顶部仍可能显示“No internet connection”，还会弹翻译提示。这是 Chrome 自己的联网检测在实例里不准，可以忽略。
@@ -56,16 +58,37 @@
 - 几台的屏幕分辨率相同，同一个网页排版一样，所以点击位置能对上。但网页加载有快有慢，最好等几台都加载完再操作；网页里的广告、推荐内容每台可能不一样，点之前看一眼预览。
 - 滚动网页和滚动列表一样会经过起步对齐，几台停的位置一致；网页自己的动画（例如轮播图）各台不同步是正常的。
 
+## 常用应用和 WebGL1 兼容模式
+
+**常用应用（启动后桌面就有图标）**
+1. 管理界面左边点“常用应用……”，选你自己准备的安装包，可以多选（例如 Chrome 137 的单个 APK 和 QQ音乐的 APK）。程序只记下文件位置，不复制、不下载。
+2. 问“现在就装到左边勾选的实例里吗”时选“是”，几台同时装。装过的会跳过。
+3. 以后每次点“启动实例”，连上 adb 以后会自动补装缺的应用（比如新建的实例、换了 Houdini 镜像后的新数据卷）。进度写在“浏览器”页的日志里，最后显示新装了几个、哪些没装上。
+
+命令行：`amctl apps set D:\apk\Chrome137.apk D:\apk\QQMusic.apk` 记下安装包，`amctl apps install` 装到每台，`amctl apps` 看现在的设置，`amctl apps clear` 清空。
+
+说明：
+- 安装时按“用户安装”登记（`--install-reason 4`），安卓 12 自带的桌面应该会把新应用的图标放到桌面第一屏。这一点我在云端没法验证，如果桌面上没出现图标，从应用列表里也能找到，请在测试报告里告诉我。
+- 第一次打开 Chrome 的欢迎页、QQ音乐的隐私协议和登录，仍然要你自己点（可以在一控多里点一次，几台一起完成）。程序不会替你接受条款。
+- QQ音乐这类只有 32 位 ARM 库的应用，要先换成 Houdini 镜像才能打开，见“装 ARM 应用”。
+
+**WebGL1 兼容模式（默认打开）**
+- redroid 镜像里的系统 WebView 默认屏蔽 WebGL1，用 WebGL1 的网页和应用里的 H5 小游戏会一直“加载中”（第 9 版报告 3.8：QQ音乐直播间的小游戏）。打开兼容模式后，程序在实例里写一行 `_ --ignore-gpu-blocklist` 到 `/data/local/tmp/webview-command-line`，WebView 不再屏蔽 WebGL1。
+- 每次“启动实例”都会写一次，所以删掉容器、换镜像以后也会自动补上。这个文件在数据卷里，容器停了再开也还在。
+- 只对之后启动的应用生效。已经开着的应用要在最近任务里划掉再打开。
+- 想关掉：管理界面左边“WebGL1 兼容模式……”选“否”，或 `amctl webgl off`（马上改运行中的实例，以后启动也不再写）。`amctl webgl status` 看每台现在是开还是关。关闭时只删本程序写的那一行，你自己写的别的内容不动。
+- 软件渲染下 WebGL 比较吃 CPU，小游戏可能不太流畅。
+
 ## 安装版（推荐）
 
 **装之前你自己要做的两件事**
 1. **打开 BIOS 里的虚拟化**（Intel VT-x 或 AMD SVM）。这一步程序做不了，只能你自己进 BIOS 打开。任务管理器“性能 > CPU”里显示“虚拟化：已启用”就可以。
 2. 用**有管理员权限**的账号安装。电脑还没装 WSL 的话，安装程序会自动装，装完**要重启一次**。
 
-**已经装了旧版**：直接运行新的安装包，装到原来的目录就行（第 8 版你装在了 `D:\AndroidMulti`，就继续选它），设置、WSL 和实例里的数据都不受影响。装完打开“环境”页点“重新检查”。如果 `C:\Program Files\AndroidMulti` 和别的目录同时有程序，以桌面图标指向的为准，旧目录可以手动删掉；不要运行旧目录里的 `uninstall.exe`，它会把新版本的开始菜单和卸载登记一起删掉。
+**已经装了旧版**：直接运行新的安装包，装到原来的目录就行（第 8、9 版你装在了 `D:\AndroidMulti`，就继续选它），设置、WSL 和实例里的数据都不受影响。装完打开“环境”页点“重新检查”。如果 `C:\Program Files\AndroidMulti` 和别的目录同时有程序，以桌面图标指向的为准，旧目录可以手动删掉；不要运行旧目录里的 `uninstall.exe`，它会把新版本的开始菜单和卸载登记一起删掉。
 
 **安装步骤**
-1. 双击 `AndroidMulti-Setup-v0.9.0.exe`，Windows 问是否允许更改时选“是”。可能会先出现“Windows 已保护你的电脑”，因为这个安装包没有数字签名，点“更多信息 > 仍要运行”。
+1. 双击 `AndroidMulti-Setup-v0.10.0.exe`，Windows 问是否允许更改时选“是”。可能会先出现“Windows 已保护你的电脑”，因为这个安装包没有数字签名，点“更多信息 > 仍要运行”。
 2. 按提示下一步。“没有 WSL 时自动安装 WSL”默认勾着。
 3. 装完：
    - 这次装了 WSL 的，完成页会让你重启。重启后程序会自己打开，并进入“环境”页。
@@ -81,7 +104,7 @@
 
 **文档里的 Ubuntu 命令**（`start_instances.sh`、`stop_instances.sh`、`watchdog.sh` 等）：安装版的脚本在安装目录的 `app\wsl` 里，在 Ubuntu 里先进到那里再运行，例如装在 `D:\AndroidMulti` 时是 `cd /mnt/d/AndroidMulti/app/wsl`，装在默认目录时是 `cd "/mnt/c/Program Files/AndroidMulti/app/wsl"`。
 
-**设置文件**：`%APPDATA%\AndroidMulti\config.json`，可以填 `"wsl_distro": "Ubuntu"`（装了多个发行版时指定用哪个）、`"wsl_user"`、`"scrcpy_dir"`、`"mirror": "镜像站域名"`（下载安卓镜像慢时用）、`"image"`（换安卓镜像）、`"arm_bridge"`（`none` / `ndk` / `houdini`）。不想手改文件可以用 `amctl config 名字 值`，例如 `amctl config mirror 镜像站域名`；值写 `-` 表示删掉这一项，`amctl config` 不带参数列出当前设置。
+**设置文件**：`%APPDATA%\AndroidMulti\config.json`，可以填 `"wsl_distro": "Ubuntu"`（装了多个发行版时指定用哪个）、`"wsl_user"`、`"scrcpy_dir"`、`"mirror": "镜像站域名"`（下载安卓镜像慢时用）、`"image"`（换安卓镜像）、`"arm_bridge"`（`none` / `ndk` / `houdini`）、`"browser_verify"`（打开浏览器后确认几秒，不填时自动）、`"webgl_compat"`（`1` 默认 / `0`）、`"preset_apks"`（常用应用，用 `amctl apps set` 设置更方便）。不想手改文件可以用 `amctl config 名字 值`，例如 `amctl config mirror 镜像站域名`；值写 `-` 表示删掉这一项，`amctl config` 不带参数列出当前设置。
 
 **卸载**：开始菜单里的“卸载”。WSL、Ubuntu、Docker 和里面的安卓实例不会删；想换回微软默认内核时，删掉 `.wslconfig` 里 `kernel=` 那一行再 `wsl --shutdown`。
 
@@ -92,6 +115,9 @@ amctl status                        :: 只检查，不改动
 amctl setup --yes                   :: 一键设置，不逐项询问；返回 3 表示要先重启
 amctl bench --trace                 :: 测一控多偏差，明细存成 sync_bench.csv
 amctl run automation\scripts\example_settings.py --minutes 5 --hard-stop   :: 也可以写 app\automation\...
+amctl browser open example.com --browser chrome   :: 打开后确认浏览器稳定运行，崩了返回 1
+amctl apps install                  :: 把常用应用补装到每台
+amctl webgl status                  :: 看每台的 WebGL1 兼容模式
 ```
 
 **自己重新打包**（一般不需要）：在 Linux 上装好 mingw-w64、nsis、python3.12，准备 Windows 版 Python 3.12（NuGet 上的 python 包）和 win_amd64 的依赖（`pip download --platform win_amd64 --python-version 3.12 --only-binary=:all: -r requirements.txt`），再运行 `bash packaging/build_installer.sh --python ... --wheels ... --kernel ...`。加 `--scrcpy 解压目录或zip` 可以把 scrcpy 直接打进安装包，加 `--image redroid.tar` 可以把安卓镜像打进去（约 800 MB，免下载）。
@@ -350,6 +376,8 @@ x86 的实例要运行只有 ARM 版本的应用，需要 ARM 转译库。官方
 - 换回普通镜像：`amctl config arm_bridge -`、`amctl config image -`，再 `bash stop_instances.sh --rm` 后点“启动实例”。
 - 镜像比官方大，实例内存本来就用到 1.9 到 2.0 GB（上限 2 GB），跑 QQ音乐可能更紧，内存不够时见“调优”。
 - 启动 QQ音乐用脚本里的 `app_start` 或 `am start`，不要用 `monkey`。第一次打开的隐私协议和登录要你自己点。
+- Houdini 上界面自动化比普通镜像慢很多（第 9 版报告：三台同时跑音乐示例 361 秒，单台 116 秒）。第 10 版的示例脚本每轮只读一次界面，会快一些；三台同时跑仍然比一台慢，调试脚本时可以先用 `--serials` 只跑一台。
+- 第 10 版起 `stop_instances.sh --rm` 只删 `redroid-1/2/3` 这样的容器，你另开的测试容器不受影响。
 
 **方式二：libndk_translation 镜像**
 
@@ -453,18 +481,20 @@ QT_QPA_PLATFORM=offscreen python3 tests/qt_smoke.py                     # 管理
 
 ## 已测试和未测试
 
-已在云端 Linux 上测试（第 9 版）：
-- 全部单元测试 122 项通过（`tests/test_v9.py` 新增 16 项）；一控多界面 `gui_smoke.py` 默认方式和 `--backend scrcpy` 都通过；管理界面 `qt_smoke.py` 23 项通过
-- 6.1：模拟 Chrome 打开后进程退出（前台回到之前的应用）：“在所选实例里打开”每台显示“出错：Google Chrome 打开后进程退出了……”，约 2 秒就报出；模拟“应用已停止运行”弹窗时显示“崩溃了”；正常的浏览器显示“已确认在前台”。`example_browser.py` 用 Chrome 时两台都显示“出错”、完成 0 轮、保存了出错信息和系统日志，不会再先等 8 秒；用内置浏览器时正常完成、不留档
-- 6.3：用假的 docker 命令、`METRICS_INTERVAL=2` 跑 7 轮，指标每 2 秒一行，7 轮总用时没有被检查拉长
-- 6.4：WSL 的代理提示被过滤，“没有安装发行版”这类真正的错误保留；安装程序里有旧目录检查
-- Houdini：`ARM_BRIDGE=houdini IMAGE=…` 启动时带上报告 4.8 的全部参数和单独的数据卷；不设镜像时报错退出；镜像里没有 `libhoudini.so` 时提示；不设 `ARM_BRIDGE` 时和以前完全一样。`amctl config` 写入、删除、拒绝不合法的值，管理界面“启动实例”会带上设置里的镜像
-- 安装包重新生成（v0.9.0）
+已在云端 Linux 上测试（第 10 版）：
+- 全部单元测试 144 项通过（`tests/test_v10.py` 新增 22 项）；一控多界面 `gui_smoke.py` 默认方式和 `--backend scrcpy` 都通过；管理界面 `qt_smoke.py` 23 项通过
+- 5.1：模拟 Chrome 打开后过一会儿才崩溃。确认窗口比崩溃早结束时，3 秒后的复查能抓到，每台都显示“进程退出”；模拟 Houdini 镜像（`ro.dalvik.vm.native.bridge` 是 `libhoudini.so`）时确认时间自动延长，同样的晚崩溃在普通窗口里抓不到、在 Houdini 窗口里抓到；一控多“多台一起打开网址”显示“0 台已打开，3 台没打开”；`amctl browser open --verify` 返回 1，`--verify 0` 不检查；设置 `browser_verify` 优先于自动判断
+- 5.2：每读一次界面要 1 秒时，`example_browser.py` 仍能在 12 秒内报出 Chrome 晚崩溃；音乐示例遇到“发现新版本 / 马上升级 / 取消”只点“取消”，“跳过 3”按位置点，点的时候按钮已经消失也不报错
+- 看护：每次采集要 1 秒时，两台的指标行时间完全一样，间隔是 3 秒的整数倍
+- WebGL1：启动脚本默认给每台写入 `--ignore-gpu-blocklist`，`WEBGL_COMPAT=0` 时只删本程序写的那一行；`amctl webgl on/off/status` 改运行中的实例并记进设置
+- 常用应用：三台同时装，按“用户安装”登记；第二次运行全部“已装过”、没有重装；没开机的台显示“这台没开机完成”；`amctl apps set/install/clear` 走通
+- `stop_instances.sh --rm` 只删 `redroid-数字`，`ALL=1` 时连其他 `redroid-*` 一起删
+- 安装包重新生成（v0.10.0）
 
-没法在云端测试、需要你在 Windows 上验证（**第 9 版请重点测**）：
-- **6.1 Chrome 崩溃判定**：装着 Chrome 159 的那台，分别用“在所选实例里打开”和 `example_browser.py --param browser=chrome` 试，应显示“出错”、说明进程退出，`amctl run` 返回非零，并在“打开现场留档”里有这次的文件夹；Chrome 137 正常打开时应显示“已确认在前台”，脚本完成
-- **Houdini 接入正式三台**：按“装 ARM 应用”方式一设好镜像，三台一起启动，确认 `abilist32` 有 `armeabi-v7a`，三台都能打开 QQ音乐；方便的话再试登录后搜歌、播放
-- **看护 1 小时**：开着 `watchdog.sh` 跑 1 小时，看 `metrics-*.csv` 是否每 30 秒一行；能的话人为结束一次图形服务（`docker exec redroid-1 pkill surfaceflinger`）或停掉一个容器，看崩溃目录和 `metrics-summary.txt`
-- **安装旧目录提示**：再装一次时，如果 `C:\Program Files\AndroidMulti` 还在、这次装到 `D:\AndroidMulti`，选目录后应弹出提醒
-- **状态说明**：`amctl status` 和“环境”页内核一行不再出现 localhost 代理提示
-- 以前就没测的：6.6 选“是”换内核后 WSL 能否启动、卸载、自动装 WSL 后重启续装、scrcpy 自动下载、需要 Trichrome 的 Chrome 分包版、其他第三方浏览器、Qt 文件对话框的中文
+没法在云端测试、需要你在 Windows 上验证（**第 10 版请重点测**）：
+- **5.1 Houdini 上的 Chrome 159**：在管理界面“浏览器”页、`amctl browser open --browser chrome --serials 127.0.0.1:5556`、一控多“多台一起打开网址”三处各试一次，都应显示“没打开：……进程退出了”，`amctl` 返回 1；Chrome 137 的台应显示“已确认稳定运行 21 秒”（Houdini 18 秒加复查 3 秒）
+- **常用应用**：点“常用应用……”选 Chrome 137 和 QQ音乐，装完看桌面第一屏有没有出现图标；再“启动实例”一次，日志应显示“已装过”
+- **WebGL1 兼容模式**：重新“启动实例”后，`amctl webgl status` 三台都是“开”；在三台上从直播间正常入口打开“小小仙域”，看能不能加载
+- **示例脚本耗时**：Houdini 上重跑 `example_browser.py --param browser=chrome`（5556 装 159）和三台 `example_music.py`，记一下总耗时，和第 9 版的 191.8 秒、361 秒比；5558 再遇到“马上升级”时应自动点“取消”
+- **看护**：跑 1 小时，三台的指标行时间应该一样、每 30 秒一行
+- 以前就没测的：安装时的旧目录提醒、6.6 选“是”换内核、卸载、自动装 WSL 后重启续装、scrcpy 自动下载、Chrome 分包版、QQ音乐登录后播放、Windows 重启后再启动

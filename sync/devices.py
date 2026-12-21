@@ -114,10 +114,11 @@ def save_config(**values):
 
 
 def instance_env(cfg=None):
-    """第 9 版：启动实例时从设置文件带上的环境变量（镜像、ARM 转译方式、镜像站）。"""
+    """第 9 版：启动实例时从设置文件带上的环境变量（镜像、ARM 转译方式、镜像站；第 10 版加 WebGL1 兼容模式）。"""
     cfg = load_config() if cfg is None else cfg
     env = {}
-    for key, var in (("image", "IMAGE"), ("arm_bridge", "ARM_BRIDGE"), ("mirror", "MIRROR")):
+    for key, var in (("image", "IMAGE"), ("arm_bridge", "ARM_BRIDGE"), ("mirror", "MIRROR"),
+                     ("webgl_compat", "WEBGL_COMPAT")):
         v = str(cfg.get(key, "") or "").strip()
         if v and all(c.isalnum() or c in "._-/:@" for c in v):
             env[var] = v

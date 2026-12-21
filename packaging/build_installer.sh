@@ -8,7 +8,7 @@
 #        [--kernel-config /path/to/.config]
 #        [--scrcpy  /path/to/scrcpy-win64-vX.Y(.zip)]    (optional: bundle scrcpy; otherwise the app downloads it on first setup)
 #        [--image   /path/to/redroid.tar]                (optional: docker save output; otherwise pulled on first setup)
-#        [--out     DIR]  [--version 0.9.0]
+#        [--out     DIR]  [--version 0.10.0]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

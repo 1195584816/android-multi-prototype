@@ -21,7 +21,7 @@ RequestExecutionLevel admin
   !define OUTFILE "AndroidMulti-Setup.exe"
 !endif
 !ifndef VERSION
-  !define VERSION "0.9.0"
+  !define VERSION "0.10.0"
 !endif
 
 !define APPNAME "AndroidMulti"

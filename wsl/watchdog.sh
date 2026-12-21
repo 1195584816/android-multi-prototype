@@ -6,7 +6,8 @@
 # 第 6 版（报告 6.2）：另外每 GFX_EVERY 次检查（默认 3 次，约 30 秒）在实例里截一次图，
 #   截图报“gralloc-mapper is missing”或异常退出时，说明安卓的图形内存模块坏了（缩略图会花屏），
 #   连续 2 次就同样保存日志（另外摘出图形相关的报错）并重启。
-# 第 8 版：定时记录一行指标到 $LOG_DIR/metrics-实例名.csv（第 9 版起按时钟每 METRICS_INTERVAL 秒一行，默认 30 秒）：
+# 第 8 版：定时记录一行指标到 $LOG_DIR/metrics-实例名.csv（第 9 版起按时钟每 METRICS_INTERVAL 秒一行，默认 30 秒；
+#   第 10 版起几台同时采集，记同一个计划时间）：
 #   宿主机可用内存、实例内存用量、surfaceflinger 打开的文件数和内存、图形内存分配服务的进程号和打开的文件数。
 #   出事保存日志时，把出事前的指标、dumpsys SurfaceFlinger、dumpsys meminfo 一起存下，
 #   并写一份 metrics-summary.txt，帮助判断是内存不够还是图形服务自己的问题（查第 5 版报告的 15 分钟花屏）。
@@ -29,7 +30,7 @@ METRICS_EVERY="${METRICS_EVERY:-0}"
 MAX_ROUNDS="${MAX_ROUNDS:-0}"   # 测试用：检查这么多轮后退出，0 表示一直运行
 LOG_DIR="${LOG_DIR:-$HOME/redroid-crash-logs}"
 mkdir -p "$LOG_DIR"
-declare -A FAILS BOOTED GFX_FAILS NEXT_METRICS
+declare -A FAILS BOOTED GFX_FAILS
 ROUND=0
 
 alive() {  # 返回 0 表示 system_server 在运行
@@ -55,7 +56,8 @@ host_mem_kb() {  # 宿主机（WSL）可用内存，单位 KB
 }
 
 record_metrics() {  # 记一行指标：时间,宿主机可用MB,实例内存MB,sf打开文件数,sfRSS_MB,分配服务进程号,分配服务打开文件数
-  local name=$1 file="$LOG_DIR/metrics-$1.csv" line host kb
+  # 第 10 版：第二个参数是这一轮计划的时间（几台同时采集、记同一个时间），不写就用当前时间
+  local name=$1 stamp=${2:-$(date +%F_%T)} file="$LOG_DIR/metrics-$1.csv" line host kb
   [[ -f "$file" ]] || echo "时间,宿主机可用MB,实例内存MB,surfaceflinger打开文件数,surfaceflinger内存MB,图形分配服务进程号,图形分配服务打开文件数" > "$file"
   kb=$(host_mem_kb)
   host=$(( ${kb:-0} / 1024 ))
@@ -72,7 +74,7 @@ record_metrics() {  # 记一行指标：时间,宿主机可用MB,实例内存MB,
     echo "$((${mem:-0} / 1048576)),${sffd:-0},$((${sfrss:-0} / 1024)),${al:-0},${alfd:-0}"
   ' 2>/dev/null | tr -d '\r')
   [[ -n "$line" ]] || line=",,,,"
-  echo "$(date +%F_%T),$host,$line" >> "$file"
+  echo "$stamp,$host,$line" >> "$file"
   # 只留最近 3000 行（30 秒一行，约 25 小时）
   if (( $(wc -l < "$file") > 3500 )); then
     { head -n 1 "$file"; tail -n 3000 "$file"; } > "$file.tmp" && mv "$file.tmp" "$file"
@@ -137,10 +139,12 @@ restart_or_note() {
   fi
 }
 
+NEXT_TICK=0
 echo "==> 开始看护，每 ${INTERVAL} 秒检查一次，日志保存在 $LOG_DIR"
 while true; do
   ROUND=$((ROUND + 1))
   ROUND_START=$(date +%s)
+  ALIVE_NOW=()
   for name in $(docker ps --format '{{.Names}}' | grep '^redroid-' | sort); do
     # 刚启动、还没开过机的不算（开过机以后 adb 卡死也算失败）
     if [[ "${BOOTED[$name]:-0}" != "1" ]]; then
@@ -151,16 +155,8 @@ while true; do
       FAILS[$name]=0
       if (( METRICS_EVERY > 0 )); then
         (( ROUND % METRICS_EVERY == 0 )) && record_metrics "$name"
-      elif (( METRICS_INTERVAL > 0 )); then
-        now=$(date +%s)
-        if (( now >= ${NEXT_METRICS[$name]:-0} )); then
-          record_metrics "$name"
-          # 下一次的时间按计划往后排（不从记完的时刻算），长时间运行也不会越拖越慢
-          next=${NEXT_METRICS[$name]:-$now}
-          (( next <= 0 )) && next=$now
-          while (( next <= now )); do next=$(( next + METRICS_INTERVAL )); done
-          NEXT_METRICS[$name]=$next
-        fi
+      else
+        ALIVE_NOW+=("$name")
       fi
       if (( GFX_EVERY > 0 && ROUND % GFX_EVERY == 0 )); then
         if gfx_ok "$name"; then
@@ -189,6 +185,18 @@ while true; do
       FAILS[$name]=0
     fi
   done
+  # 第 10 版（第 9 版报告 5.2）：到了计划时间，几台同时采集指标，记同一个计划时间，
+  # 不再一台等一台（以前后两台会出现 33 秒、27 秒交替）。计划按时钟往后排，长时间运行也不会越拖越慢。
+  if (( METRICS_EVERY == 0 && METRICS_INTERVAL > 0 && ${#ALIVE_NOW[@]} > 0 )); then
+    now=$(date +%s)
+    (( NEXT_TICK <= 0 )) && NEXT_TICK=$now
+    if (( now >= NEXT_TICK )); then
+      stamp=$(date -d "@$NEXT_TICK" +%F_%T)
+      for name in "${ALIVE_NOW[@]}"; do record_metrics "$name" "$stamp" & done
+      wait
+      while (( NEXT_TICK <= now )); do NEXT_TICK=$(( NEXT_TICK + METRICS_INTERVAL )); done
+    fi
+  fi
   if (( MAX_ROUNDS > 0 && ROUND >= MAX_ROUNDS )); then
     break
   fi

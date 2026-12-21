@@ -198,6 +198,33 @@ def browser_shell(serial, line):
     if line == "getprop ro.product.cpu.abilist":
         print(os.environ.get("FAKE_ABILIST", "x86_64,x86"))
         return True
+    # ---- 第 10 版 ----
+    if line == "getprop ro.dalvik.vm.native.bridge":
+        print(os.environ.get("FAKE_NATIVE_BRIDGE", ""))
+        return True
+    if line == "getprop sys.boot_completed":
+        print(os.environ.get("FAKE_BOOTED", "1"))
+        return True
+    if line == "pm list packages":
+        pkgs, _ = _state(serial, "pkgs")
+        pkgs += [p for p in os.environ.get("FAKE_BROWSERS", "").split(",") if p]
+        for p in ["android", "com.android.settings"] + pkgs:
+            print(f"package:{p}")
+        return True
+    if "webview-command-line" in line:
+        path = os.path.join(D, f"{tag}.webview-cmdline")
+        if line.startswith("cat "):
+            if os.path.exists(path):
+                print(open(path).read().strip())
+        elif line.startswith("echo '"):
+            with open(path, "w") as f:
+                f.write(line.split("'")[1] + "\n")
+            print("OK")
+        else:                                   # 关闭：只删本程序写的那一行
+            if os.path.exists(path) and open(path).read().strip() == "_ --ignore-gpu-blocklist":
+                os.remove(path)
+            print("OK")
+        return True
     if line.startswith("cmd package query-activities") or line.startswith("for p in "):
         pkgs, _ = _state(serial, "pkgs")
         pkgs += [p for p in os.environ.get("FAKE_BROWSERS", "").split(",") if p]
@@ -224,6 +251,13 @@ def browser_shell(serial, line):
         fg = (_state(serial, "fg")[0] or [""])[-1]
         crashed = pkg in os.environ.get("FAKE_CRASH_PKGS", "").split(",")
         started = pkg in _state(serial, "started")[0]
+        # 第 10 版：FAKE_LATE_CRASH_PKGS 里的包打开 FAKE_CRASH_AFTER 秒后才崩（模拟 Houdini 上的 Chrome 159）
+        if started and pkg in os.environ.get("FAKE_LATE_CRASH_PKGS", "").split(","):
+            t_start = float((_state(serial, f"{pkg}.t0")[0] or ["0"])[-1])
+            if time.time() - t_start > float(os.environ.get("FAKE_CRASH_AFTER", "2")):
+                crashed = True
+                fgs = [x for x in _state(serial, "fg")[0] if x != pkg]
+                fg = fgs[-1] if fgs else ""
         if started and not crashed:
             print("1234")
         print("---")
@@ -255,6 +289,8 @@ def browser_shell(serial, line):
         started_pkg = pkg or have[0]
         with open(os.path.join(D, f"{tag}.started"), "a") as f:
             f.write(started_pkg + "\n")
+        with open(os.path.join(D, f"{tag}.{started_pkg}.t0"), "w") as f:
+            f.write(f"{time.time():.3f}\n")
         if started_pkg not in os.environ.get("FAKE_CRASH_PKGS", "").split(","):
             with open(os.path.join(D, f"{tag}.fg"), "a") as f:
                 f.write(started_pkg + "\n")
@@ -363,7 +399,15 @@ def main():
     elif cmd == "shell" and len(a) == 2 and browser_shell(serial, a[1]):
         pass
     elif cmd in ("install", "install-multiple"):
-        fake_install(serial, [x for x in a[1:] if not x.startswith("-")])
+        args, files = a[1:], []
+        while args:
+            x = args.pop(0)
+            if x == "--install-reason":          # 第 10 版：记下安装原因
+                with open(os.path.join(D, f"{serial.replace(':', '_')}.reasons.txt"), "a") as f:
+                    f.write(args.pop(0) + "\n")
+            elif not x.startswith("-"):
+                files.append(x)
+        fake_install(serial, files)
     elif cmd == "shell" and a[1:3] == ["wm", "size"]:
         print(f"Physical size: {os.environ.get('FAKE_SIZE', '720x1280')}")
     elif cmd == "shell" and len(a) > 1 and a[1].startswith("CLASSPATH=") and "msync.Main" in a:
